@@ -121,14 +121,21 @@ async function attempt(fn, btn) {
   }
 }
 
-function confirmBox({ title, body, ok = 'Confirm', danger = false, cancel = 'Cancel' }) {
+function confirmBox({ title, body, ok = 'Confirm', danger = false, cancel = 'Cancel', checkbox = null, checked = true }) {
   return new Promise((resolve) => {
     const root = $('#modalRoot');
     root.innerHTML = `<div class="modal-back"><div class="modal">
       <h3>${esc(title)}</h3><p>${body}</p>
+      ${checkbox ? `<label class="row small" style="gap:10px;margin-top:14px;cursor:pointer;align-items:flex-start"><input type="checkbox" id="modalCheck" ${checked ? 'checked' : ''} style="accent-color:var(--accent-2);margin-top:2px"/><span>${checkbox}</span></label>` : ''}
       <div class="acts"><button class="btn ghost" data-r="0">${esc(cancel)}</button><button class="btn ${danger ? 'danger' : 'primary'}" data-r="1">${esc(ok)}</button></div>
     </div></div>`;
-    const done = (v) => { root.innerHTML = ''; document.removeEventListener('keydown', key); resolve(v); };
+    const done = (v) => {
+      const box = $('#modalCheck');
+      const result = checkbox ? { ok: v, checked: !!box?.checked } : v;
+      root.innerHTML = '';
+      document.removeEventListener('keydown', key);
+      resolve(result);
+    };
     const key = (e) => { if (e.key === 'Escape') done(false); if (e.key === 'Enter') done(true); };
     document.addEventListener('keydown', key);
     root.querySelectorAll('[data-r]').forEach((b) => (b.onclick = () => done(b.dataset.r === '1')));
@@ -1567,8 +1574,8 @@ function renderMods(view) {
   const word = type === 'paper' ? 'plugin' : 'mod';
   if (!supported && S.modsTab !== 'packs') S.modsTab = 'packs';
   $('#pageActions').innerHTML = supported ? `
-    <button class="btn" id="modImport">${icon('download')} Import .mrpack</button>
-    <button class="btn" id="modFolder">${icon('folder')} Open folder</button>` : `<button class="btn" id="modImport">${icon('download')} Import .mrpack</button>`;
+    <button class="btn" id="modImport" title="A Modrinth .mrpack, or a server pack .zip from CurseForge, FTB or ATM">${icon('download')} Import modpack file</button>
+    <button class="btn" id="modFolder">${icon('folder')} Open folder</button>` : `<button class="btn" id="modImport" title="A Modrinth .mrpack, or a server pack .zip from CurseForge, FTB or ATM">${icon('download')} Import modpack file</button>`;
   view.innerHTML = `
     ${!supported ? `<div class="banner info">${icon('info')}<div>Vanilla servers can't load mods or plugins. Pick a <b>modpack</b> below to switch over automatically, or <a id="toFabric">switch to Fabric</a> (your world is kept) and add mods one by one.</div></div>` : ''}
     ${S.modsChanged && !isStopped() ? `<div class="banner warn">${icon('alert')}<div class="grow">Restart the server to load your ${word} changes.</div><button class="btn sm" id="modRestart">${icon('restart')} Restart now</button></div>` : ''}
@@ -1576,10 +1583,10 @@ function renderMods(view) {
       <div class="tabs" style="margin:0">
         ${supported ? `<button class="tab ${S.modsTab === 'installed' ? 'active' : ''}" data-mtab="installed">Installed${S.mods ? ` (${S.mods.items.length})` : ''}</button>
         <button class="tab ${S.modsTab === 'browse' ? 'active' : ''}" data-mtab="browse">Browse ${word}s</button>` : ''}
-        ${type !== 'paper' ? `<button class="tab ${S.modsTab === 'packs' ? 'active' : ''}" data-mtab="packs">Modpacks</button>` : ''}
+        <button class="tab ${S.modsTab === 'packs' ? 'active' : ''}" data-mtab="packs">Modpacks</button>
       </div>
       <div class="grow"></div>
-      <span class="small faint">from <a data-ext="https://modrinth.com">Modrinth</a> · for ${esc(TYPES[type].name)} ${esc(installed().mcVersion || '')}</span>
+      <span class="small faint">${S.modsTab === 'packs' ? 'Modrinth · CurseForge server packs' : `from <a data-ext="https://modrinth.com">Modrinth</a> · for ${esc(TYPES[type].name)} ${esc(installed().mcVersion || '')}`}</span>
     </div>
     <div id="modBody"></div>`;
   $$('[data-mtab]', view).forEach((b) => (b.onclick = () => { S.modsTab = b.dataset.mtab; renderMods(view); }));
@@ -1656,7 +1663,16 @@ let modSearchTimer = null;
 async function renderModBrowse(body, word, kind) {
   const q = S.modSearch;
   if (q.kind !== kind) Object.assign(q, { kind, query: '', results: null });
-  body.innerHTML = `
+  const cfCard = kind !== 'modpack' ? '' : `
+    <div class="card cf-card">
+      <div class="cf-logo">CF</div>
+      <div class="grow"><div style="font-weight:620">Got a pack from CurseForge, FTB or ATM?</div>
+        <div class="hint" style="margin-top:3px">On the pack's CurseForge page open <b>Files</b>, click the version you want, and download the <b>Server Pack</b> (under Additional Files). Then import that .zip here. Spawnpoint sets up the right loader and version.</div></div>
+      <div class="row" style="flex-shrink:0"><button class="btn sm ghost" data-ext="https://www.curseforge.com/minecraft/search?class=modpacks">${icon('external')} CurseForge</button>
+        <button class="btn sm primary" id="cfImport">${icon('download')} Import server pack</button></div>
+    </div>
+    <div class="section-title" style="margin-top:18px">Modrinth server modpacks</div>`;
+  body.innerHTML = cfCard + `
     <div class="row" style="margin-bottom:14px">
       <div style="position:relative" class="grow"><input class="input" id="modQ" placeholder="Search ${kind === 'modpack' ? 'server modpacks' : `${word}s`}…" value="${esc(q.query)}" style="padding-left:34px"/>
         <span style="position:absolute;left:11px;top:10px;width:16px;height:16px;color:var(--faint)">${icon('search')}</span></div>
@@ -1686,9 +1702,13 @@ async function renderModBrowse(body, word, kind) {
       </div>`).join('')}</div>` : `<div class="empty" style="padding:40px">Nothing found${q.query ? ` for “${esc(q.query)}”` : ''}.</div>`;
     $$('[data-minstall]', res).forEach((b) => (b.onclick = () => (kind === 'modpack' ? installPackFlow({ projectId: b.dataset.minstall }) : installMod(b))));
   };
+  if ($('#cfImport')) $('#cfImport').onclick = async () => {
+    const f = await attempt(() => call('dialog:mrpack'));
+    if (f) installPackFlow({ file: f });
+  };
   $('#modQ').oninput = (e) => { q.query = e.target.value; clearTimeout(modSearchTimer); modSearchTimer = setTimeout(run, 350); };
   $('#modSort').onchange = (e) => { q.index = e.target.value; run(); };
-  $('#modQ').focus();
+  if (kind !== 'modpack') $('#modQ').focus();
   run();
 }
 
@@ -1714,22 +1734,41 @@ async function installPackFlow(src) {
   }
   const i = pack.info;
   const typeName = (t) => TYPES[t]?.name || t;
-  if (!pack.supported) return toast(`${i.name} uses ${i.loader || 'an unsupported loader'}, which Spawnpoint can't run yet.`, 'err', 7000);
-  const needSwitch = !pack.matches;
-  const body = `<b>${esc(i.name)}</b> ${esc(i.version || '')} · ${typeName(i.loader)} ${esc(i.mcVersion)}<br/>
-    ${i.serverFiles} file${i.serverFiles === 1 ? "" : "s"} for the server${i.clientOnlyFiles ? ` (${i.clientOnlyFiles} client-only files are skipped)` : ''}.<br/><br/>
-    ${needSwitch ? `Your server is <b>${typeName(pack.current?.type)} ${esc(pack.current?.mcVersion || '')}</b>, so it will be switched to <b>${typeName(i.loader)} ${esc(i.mcVersion)}</b>. Your world is kept, but <b>back it up first</b> if you're changing Minecraft version.<br/><br/>` : ''}
-    Existing files with the same names (configs, mods) are overwritten. Everyone joining needs the same modpack installed in their launcher.`;
+  const isServerPack = pack.kind === 'serverpack';
+  if (i.clientPack) {
+    return confirmBox({
+      title: 'That’s the client pack',
+      body: `<b>${esc(i.name || 'This pack')}</b> is the version for players’ launchers. It lists ${i.serverFiles} mods by ID, and CurseForge only lets approved apps download those.<br/><br/>On the pack’s CurseForge page, open <b>Files</b>, click the same version, and download the <b>Server Pack</b> under Additional Files instead. That one has the mods inside.`,
+      ok: 'Open CurseForge',
+    }).then((ok) => ok && call('shell:external', 'https://www.curseforge.com/minecraft/search?class=modpacks'));
+  }
+  if (!pack.supported) {
+    return toast(isServerPack
+      ? `Couldn't tell which mod loader ${i.name} uses. Set it with Settings → Launcher → Change version or type, then copy the pack's files in.`
+      : `${i.name} uses ${i.loader || 'an unsupported loader'}, which Spawnpoint can't run yet.`, 'err', 9000);
+  }
   if (!isStopped()) return toast('Stop the server before installing a modpack', 'err');
-  const ok = await confirmBox({ title: `Install ${i.name}?`, body, ok: needSwitch ? 'Switch and install' : 'Install' });
+  const needSwitch = !pack.matches;
+  const files = i.serverFiles;
+  const body = `<b>${esc(i.name)}</b> ${esc(i.version || '')} · ${typeName(i.loader)} ${esc(i.mcVersion)}${i.loaderVersion ? ` <span class="faint">(${esc(i.loaderVersion)})</span>` : ''}<br/>
+    ${isServerPack ? `${files ? `${files} mod${files === 1 ? '' : 's'}` : 'Mods'} and configs from the server pack.` : `${files} file${files === 1 ? '' : 's'} for the server${i.clientOnlyFiles ? ` (${i.clientOnlyFiles} client-only files are skipped)` : ''}.`}<br/><br/>
+    ${needSwitch ? `Your server is <b>${typeName(pack.current?.type)} ${esc(pack.current?.mcVersion || '')}</b>, so it will be switched to <b>${typeName(i.loader)} ${esc(i.mcVersion)}</b>. Your world is kept, but <b>back it up first</b> if you're changing Minecraft version.<br/><br/>` : ''}
+    ${isServerPack ? 'Your world and server.properties are kept.' : 'Existing files with the same names (configs, mods) are overwritten.'} Everyone joining needs the same modpack installed in their launcher.`;
+  const answer = await confirmBox({
+    title: `Install ${i.name}?`,
+    body,
+    ok: needSwitch ? 'Switch and install' : 'Install',
+    ...(isServerPack ? { checkbox: 'Move my current mods to a backup folder first (recommended, so two packs don’t mix)', checked: true } : {}),
+  });
+  const ok = isServerPack ? answer.ok : answer;
   if (!ok) return;
   try {
-    const r = await call('mods:installPack', { id: pack.id, switchServer: needSwitch });
+    const r = await call('mods:installPack', { id: pack.id, switchServer: needSwitch, replaceMods: isServerPack ? answer.checked : true });
     S.config = r.config;
     S.mods = null;
     S.modUpdates = null;
     S.modsTab = 'installed';
-    toast(`${r.name} installed (${r.files} files)`, 'ok', 5000);
+    toast(`${r.name} installed${r.files ? ` (${r.files} ${isServerPack ? 'mods' : 'files'})` : ''}`, 'ok', 5000);
     renderAll();
   } catch (e) {
     toast(e.message, 'err', 8000);

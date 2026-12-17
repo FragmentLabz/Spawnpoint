@@ -20,6 +20,7 @@ const { getText, UA } = require('./lib/http');
 const { autoUpdater } = require('electron-updater');
 const firewall = require('./lib/firewall');
 const mods = require('./lib/mods');
+const serverpack = require('./lib/serverpack');
 const { PerfMonitor } = require('./lib/perf');
 const { Playit } = require('./lib/playit');
 const { DiscordLink } = require('./lib/discord');
@@ -773,14 +774,31 @@ handle('mods:openFolder', () => {
   return shell.openPath(dir);
 });
 
+/** Make sure we have a Java that can run this Minecraft version; download one if not. */
+async function ensureJavaFor(mcVersion, log = () => {}) {
+  const c = config.get();
+  const req = await versions.requiredJava(mcVersion);
+  const cur = c.javaPath ? await java.probe(c.javaPath) : null;
+  if (cur && (cur.major === req || (req >= 16 && cur.major > req))) return c.javaPath;
+  const found = java.pick(await java.detect(javaRoot), req);
+  const javaPath = found ? found.path : (await java.installTemurin(req, javaRoot, modProgress)).path;
+  log(`Using Java ${req} for Minecraft ${mcVersion}.`);
+  return javaPath;
+}
+
 // Modpacks: read first (so the user can see what will change), then install.
 const pendingPacks = new Map();
 handle('dialog:mrpack', async () => {
-  const r = await dialog.showOpenDialog(win, { title: 'Choose a Modrinth modpack', properties: ['openFile'], filters: [{ name: 'Modrinth modpack', extensions: ['mrpack'] }] });
+  const r = await dialog.showOpenDialog(win, {
+    title: 'Choose a modpack file',
+    properties: ['openFile'],
+    filters: [{ name: 'Modpack (Modrinth .mrpack or server pack .zip)', extensions: ['mrpack', 'zip'] }],
+  });
   return r.canceled ? null : r.filePaths[0];
 });
 handle('mods:readPack', ({ file, projectId }) => withBusy('modpack download', async () => {
   const src = file || (await mods.downloadModpack(projectId, modProgress));
+  if (/\.zip$/i.test(src)) return readServerPackFor(src);
   const pack = await mods.readPack(src);
   const id = Math.random().toString(36).slice(2);
   for (const [k, v] of pendingPacks) { fs.rmSync(v.tmp, { recursive: true, force: true }); pendingPacks.delete(k); }
@@ -795,11 +813,37 @@ handle('mods:readPack', ({ file, projectId }) => withBusy('modpack download', as
     current: i ? { type: i.type, mcVersion: i.mcVersion } : null,
   };
 }));
-handle('mods:installPack', ({ id, switchServer }) => withBusy('modpack install', async () => {
+async function readServerPackFor(src) {
+  modProgress({ text: 'Opening the server pack…' });
+  const pack = await serverpack.readServerPack(src);
+  const id = Math.random().toString(36).slice(2);
+  for (const [k, v] of pendingPacks) { fs.rmSync(v.tmp, { recursive: true, force: true }); pendingPacks.delete(k); }
+  pendingPacks.set(id, pack);
+  const i = config.get().installed;
+  const p = pack.info;
+  return {
+    id,
+    kind: 'serverpack',
+    info: { name: p.name, version: '', mcVersion: p.mcVersion, loader: p.type, loaderVersion: p.loaderVersion, serverFiles: p.modCount, clientOnlyFiles: 0, clientPack: !!p.clientPack, alreadyInstalled: p.alreadyInstalled },
+    supported: ['fabric', 'forge', 'neoforge'].includes(p.type) && !p.clientPack,
+    matches: !!i && i.type === p.type && i.mcVersion === p.mcVersion,
+    current: i ? { type: i.type, mcVersion: i.mcVersion } : null,
+  };
+}
+
+handle('mods:installPack', ({ id, switchServer, replaceMods = true }) => withBusy('modpack install', async () => {
   const pack = pendingPacks.get(id);
   if (!pack) throw new Error('That modpack expired. Choose it again.');
   if (server.state !== 'stopped') throw new Error('Stop the server before installing a modpack');
   pendingPacks.delete(id);
+  if (pack.kind === 'serverpack') {
+    const dir = requireDir();
+    const log = (l) => server.info(l);
+    const javaPath = await ensureJavaFor(pack.info.mcVersion, log);
+    const result = await serverpack.installServerPack({ pack, serverDir: dir, javaPath, replaceMods, log, onProgress: modProgress });
+    config.set({ installed: result, javaPath });
+    return { files: pack.info.modCount, name: pack.info.name, config: redact(config.get()) };
+  }
   const c = config.get();
   const dir = requireDir();
   const log = (l) => server.info(l);
@@ -809,15 +853,7 @@ handle('mods:installPack', ({ id, switchServer }) => withBusy('modpack install',
     if (loader === 'forge' && lv && !lv.startsWith(mcVersion + '-')) lv = `${mcVersion}-${lv}`;
     log(`Switching the server to ${loader} ${mcVersion} for this modpack…`);
     // Different Minecraft versions need different Java; fetch the right one if needed.
-    let javaPath = c.javaPath;
-    const req = await versions.requiredJava(mcVersion);
-    const cur = javaPath ? await java.probe(javaPath) : null;
-    const fits = cur && (cur.major === req || (req >= 16 && cur.major > req));
-    if (!fits) {
-      const found = java.pick(await java.detect(javaRoot), req);
-      javaPath = found ? found.path : (await java.installTemurin(req, javaRoot, modProgress)).path;
-      log(`Using Java ${req} for Minecraft ${mcVersion}.`);
-    }
+    const javaPath = await ensureJavaFor(mcVersion, log);
     const result = await installer.install({ type: loader, mcVersion, loaderVersion: lv, dir, javaPath }, log, modProgress);
     config.set({ installed: result, javaPath });
   }

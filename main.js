@@ -15,6 +15,7 @@ const props = require('./lib/properties');
 const players = require('./lib/players');
 const backups = require('./lib/backups');
 const { PortForwarder, isPrivateIp } = require('./lib/upnp');
+const { lanAddresses } = require('./lib/netinfo');
 const { getText, UA } = require('./lib/http');
 const { autoUpdater } = require('electron-updater');
 
@@ -163,28 +164,22 @@ async function withBusy(name, fn) {
   }
 }
 
-function localIPs() {
-  const out = [];
-  for (const [name, addrs] of Object.entries(os.networkInterfaces())) {
-    for (const a of addrs || []) {
-      if (a.family === 'IPv4' && !a.internal && !/^169\.254\./.test(a.address)) {
-        out.push({ name, address: a.address, virtual: /vEthernet|VirtualBox|VMware|WSL|Hyper-V|Loopback|Tailscale|ZeroTier|Hamachi/i.test(name) });
-      }
-    }
-  }
-  return out.sort((a, b) => a.virtual - b.virtual);
+async function localIPs() {
+  // Trust, in order: the address the user picked, the one the router answered UPnP on, then a best guess.
+  const preferred = [config.get().lanAddress, forwarder.gw?.localAddress, forwarder.status?.internalClient].filter(Boolean);
+  return lanAddresses({ preferred });
 }
 
 // ---------- app / config ----------
 
-handle('app:info', () => ({
+handle('app:info', async () => ({
   version: app.getVersion(),
   platform: process.platform,
   totalMemMB: Math.floor(os.totalmem() / 1048576),
   freeMemMB: Math.floor(os.freemem() / 1048576),
   // Home folder, not Documents: OneDrive often syncs Documents, which locks and can corrupt world files.
   defaultServerDir: path.join(app.getPath('home'), 'Spawnpoint', 'server'),
-  localIPs: localIPs(),
+  localIPs: await localIPs(),
   busy,
 }));
 handle('config:get', () => config.get());
@@ -193,6 +188,11 @@ handle('config:set', (patch) => {
   const after = config.set(patch);
   if (server.cfg && before !== after) server.cfg = { ...server.cfg, autoRestart: after.autoRestart };
   return after;
+});
+handle('net:lan', () => localIPs());
+handle('net:setLan', async (address) => {
+  config.set({ lanAddress: address || null });
+  return localIPs();
 });
 handle('net:publicIp', async () => (await getText('https://api.ipify.org')).trim());
 handle('net:portStatus', () => ({ ...forwarder.status, enabled: config.get().portForward.enabled }));

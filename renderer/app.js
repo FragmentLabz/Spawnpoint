@@ -317,7 +317,8 @@ function renderDashboard(view) {
   const st = S.status;
   const n = st.players?.length || 0;
   const max = st.maxPlayers || S.props?.values?.['max-players'] || '?';
-  const lan = (S.info.localIPs || [])[0];
+  const lanList = S.info.localIPs || [];
+  const lan = lanList[0];
   const port = serverPort();
   const motd = S.props?.values?.motd;
   const addonDir = t.addons;
@@ -351,7 +352,9 @@ function renderDashboard(view) {
       <div class="connect-grid">
         <div>
           <div class="addr"><span class="lbl">LAN</span><span class="val grow">${lan ? esc(lanAddr) : 'No network'}</span>
+            ${lanList.length > 1 ? `<button class="btn sm icon ghost" id="lanNext" title="Wrong address? Switch to this PC's other network (${esc(lanList.filter((x) => x !== lan).map((x) => `${x.address} · ${x.name}`).join(', '))})">${icon('restart')}</button>` : ''}
             ${lan ? `<button class="btn sm icon ghost" data-copy="${esc(lanAddr)}" title="Copy">${icon('copy')}</button>` : ''}</div>
+          ${lan && lanList.length > 1 ? `<div class="hint" style="margin:6px 0 10px 2px">${esc(lan.name)}${lan.defaultRoute ? '' : ''} · not right? Press ↻ to try the next network, or run <span class="mono">ipconfig</span>.</div>` : ''}
           <div class="addr"><span class="lbl">Public</span><span class="val grow" id="pubIp">${pubIp ? esc(pubAddr) : '<a id="showPub">Show public address</a>'}</span>
             ${pubIp ? `<button class="btn sm icon ghost" data-copy="${esc(pubAddr)}" title="Copy">${icon('copy')}</button>` : ''}</div>
           <p class="hint" style="margin:12px 0 0">People on your Wi-Fi use the LAN address. Friends anywhere else use the public one, which only works once the port is open.</p>
@@ -406,7 +409,29 @@ function renderDashboard(view) {
   $('#openConsole').onclick = () => go('console');
   $('#dashBackup').onclick = (e) => doBackup(e.currentTarget);
   wirePortPanel(view);
+  const next = $('#lanNext');
+  if (next) next.onclick = async () => {
+    // Step through the addresses in a fixed order so every one can be reached.
+    const list = S.info.localIPs;
+    const stable = list.map((x) => x.address).sort();
+    const nextAddr = stable[(stable.indexOf(list[0].address) + 1) % stable.length];
+    const r = await attempt(() => call('net:setLan', nextAddr));
+    if (r) { S.info.localIPs = r; renderPage(); toast(`Now showing ${r[0].address} (${r[0].name})`, 'ok', 2500); }
+  };
   renderMiniLog();
+  refreshLan();
+}
+
+// The PC's address can change (router restarts, Wi-Fi vs cable), so re-check whenever the dashboard shows.
+let lanCheckAt = 0;
+async function refreshLan() {
+  if (Date.now() - lanCheckAt < 15000) return;
+  lanCheckAt = Date.now();
+  const list = await call('net:lan').catch(() => null);
+  if (!list) return;
+  const before = (S.info.localIPs || []).map((x) => x.address).join();
+  S.info.localIPs = list;
+  if (list.map((x) => x.address).join() !== before && S.page === 'dashboard') renderPage();
 }
 
 // ---------------------------------------------------------------- port forwarding panel

@@ -1,8 +1,8 @@
 # Builds the Windows installer and publishes it as a GitHub Release.
-# Installed copies of Spawnpoint check these releases and update themselves.
+# Installed copies of Spawnpoint check these releases (latest.yml) and update themselves.
 #
 # To release: bump "version" in package.json and push to main.
-# If no release exists yet for that version, this builds one (tag v<version>).
+# If there's no complete release for that version yet, this builds one (tag v<version>).
 name: Release
 
 on:
@@ -30,20 +30,27 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           VERSION="$(node -p "require('./package.json').version")"
+          TAG="v$VERSION"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          # A release only counts if it has latest.yml (what the app's updater reads).
-          # A half-finished release (e.g. a failed upload) is removed so it can be rebuilt.
-          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -qx latest.yml; then
+          # All releases using this tag (there can be stray duplicates from an interrupted upload).
+          IDS=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name==\"$TAG\") | .id")
+          COUNT=$(echo "$IDS" | grep -c . || true)
+          if [ "$COUNT" = "1" ]; then
+            ASSETS=$(gh api "repos/$GITHUB_REPOSITORY/releases/$IDS" --jq '.assets[].name')
+            if echo "$ASSETS" | grep -qx latest.yml && echo "$ASSETS" | grep -q '\.exe$'; then
               echo "exists=true" >> "$GITHUB_OUTPUT"
-              echo "v$VERSION is already released, nothing to do."
+              echo "$TAG is already released, nothing to do."
               exit 0
             fi
-            echo "v$VERSION exists but has no latest.yml; deleting it to rebuild."
-            gh release delete "v$VERSION" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
           fi
+          # Missing, duplicated or incomplete: clear it out and rebuild.
+          for ID in $IDS; do
+            echo "Removing incomplete release $ID for $TAG"
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$ID"
+          done
+          gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" 2>/dev/null || true
           echo "exists=false" >> "$GITHUB_OUTPUT"
-          echo "Releasing v$VERSION"
+          echo "Releasing $TAG"
 
   windows:
     needs: check
@@ -59,16 +66,21 @@ jobs:
 
       - run: npm ci
 
-      - name: Tag v${{ needs.check.outputs.version }}
-        shell: bash
-        run: |
-          TAG="v${{ needs.check.outputs.version }}"
-          if ! git ls-remote --exit-code --tags origin "refs/tags/$TAG" > /dev/null; then
-            git tag "$TAG"
-            git push origin "$TAG"
-          fi
+      - name: Build installer
+        run: npx electron-builder --win --x64 --publish never
 
-      - name: Build installer and publish release v${{ needs.check.outputs.version }}
-        run: npx electron-builder --win --x64 --publish always
+      # One step uploads everything, so there's never a half-finished release.
+      - name: Publish release v${{ needs.check.outputs.version }}
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          V="${{ needs.check.outputs.version }}"
+          gh release create "v$V" \
+            "dist/Spawnpoint-Setup-$V.exe" \
+            "dist/Spawnpoint-Setup-$V.exe.blockmap" \
+            "dist/latest.yml" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Spawnpoint $V" \
+            --notes "Download **Spawnpoint-Setup-$V.exe** below and run it. Already installed? Spawnpoint updates itself."

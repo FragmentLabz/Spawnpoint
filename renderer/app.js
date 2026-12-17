@@ -658,7 +658,10 @@ async function renderPlayers(view) {
     const input = $(`[data-add-input="${b.dataset.add}"]`, view);
     const go2 = () => input.value.trim() && doAct(b.dataset.action, input.value.trim(), b);
     b.onclick = go2;
-    input.onkeydown = (e) => e.key === 'Enter' && go2();
+    input.onkeydown = (e) => {
+      // Block body on purpose: an on* handler that returns false cancels the key press.
+      if (e.key === 'Enter') go2();
+    };
   });
   $('#wlToggle').onchange = async (e) => {
     const on = e.target.checked;

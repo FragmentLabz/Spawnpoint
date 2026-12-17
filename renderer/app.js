@@ -37,6 +37,13 @@ const ICONS = {
   arrowLeft: '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
   search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
   clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+  puzzle: '<path d="M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z"/>',
+  activity: '<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/>',
+  shieldCheck: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+  external: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+  discord: '<path d="M8.5 12.5a1 1 0 1 0 0-2 1 1 0 0 0 0 2zM15.5 12.5a1 1 0 1 0 0-2 1 1 0 0 0 0 2z" fill="currentColor"/><path d="M7 17c-2.5-.5-4-1.5-4-1.5 0-5 1.5-9 3-10.5C7.5 4.5 9 4 9 4l.5 1.5c1.6-.3 3.4-.3 5 0L15 4s1.5.5 3 1c1.5 1.5 3 5.5 3 10.5 0 0-1.5 1-4 1.5l-1-2"/><path d="M8 15.5c2.5 1 5.5 1 8 0"/>',
+  update: '<path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/>',
 };
 const icon = (name, extra = '') =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ${extra}>${ICONS[name] || ''}</svg>`;
@@ -165,6 +172,17 @@ const S = {
   port: null, // UPnP status from the main process
   portCheck: null, // {pending} | {result} | {error}
   update: null, // auto-update status from the main process
+  firewall: null, // Windows Firewall status for Java
+  firewallBusy: false,
+  playit: null,
+  discordBot: { state: 'off' },
+  perf: { samples: [] },
+  perfRange: 15,
+  modsTab: 'installed',
+  mods: null, // installed list
+  modUpdates: null,
+  modSearch: { query: '', index: 'relevance', results: null, kind: 'mod' },
+  modsChanged: false,
   props: null,
   settingsTab: 'server',
   autoscroll: true,
@@ -177,6 +195,8 @@ const PAGES = [
   { id: 'dashboard', label: 'Dashboard', icon: 'grid' },
   { id: 'console', label: 'Console', icon: 'terminal' },
   { id: 'players', label: 'Players', icon: 'users' },
+  { id: 'mods', label: 'Mods', icon: 'puzzle' },
+  { id: 'performance', label: 'Performance', icon: 'activity' },
   { id: 'settings', label: 'Settings', icon: 'sliders' },
   { id: 'backups', label: 'Backups', icon: 'archive' },
 ];
@@ -247,6 +267,7 @@ function wireControls(root) {
 // ---------------------------------------------------------------- shell
 function renderNav() {
   $('#nav').innerHTML = PAGES.map((p) => {
+    if (p.id === 'mods') p = { ...p, label: installed()?.type === 'paper' ? 'Plugins' : 'Mods' };
     const count = p.id === 'players' && S.status.players?.length ? `<span class="count">${S.status.players.length}</span>` : '';
     return `<button class="nav-item ${S.page === p.id ? 'active' : ''}" data-page="${p.id}">${icon(p.icon)}<span>${p.label}</span>${count}</button>`;
   }).join('');
@@ -292,11 +313,11 @@ function go(page) {
 function renderPage() {
   const view = $('#view');
   const page = PAGES.find((p) => p.id === S.page);
-  $('#pageTitle').textContent = page.label;
+  $('#pageTitle').textContent = page.id === 'mods' && installed()?.type === 'paper' ? 'Plugins' : page.label;
   $('#pageActions').innerHTML = '';
   view.className = 'view';
   view.onscroll = null;
-  ({ dashboard: renderDashboard, console: renderConsole, players: renderPlayers, settings: renderSettings, backups: renderBackups })[S.page](view);
+  ({ dashboard: renderDashboard, console: renderConsole, players: renderPlayers, mods: renderMods, performance: renderPerformance, settings: renderSettings, backups: renderBackups })[S.page](view);
 }
 
 // ---------------------------------------------------------------- dashboard
@@ -347,9 +368,9 @@ function renderDashboard(view) {
       <div class="hero-actions">${controlButtons('lg')}</div>
     </div>
 
-    <div class="card span-8">
+    <div class="card span-12">
       <div class="card-h"><h3>Connect</h3><div class="right"><span class="sub">port ${esc(port)}</span></div></div>
-      <div class="connect-grid">
+      <div class="connect-grid three">
         <div>
           <div class="addr"><span class="lbl">LAN</span><span class="val grow">${lan ? esc(lanAddr) : 'No network'}</span>
             ${lanList.length > 1 ? `<button class="btn sm icon ghost" id="lanNext" title="Wrong address? Switch to this PC's other network (${esc(lanList.filter((x) => x !== lan).map((x) => `${x.address} · ${x.name}`).join(', '))})">${icon('restart')}</button>` : ''}
@@ -357,9 +378,13 @@ function renderDashboard(view) {
           ${lan && lanList.length > 1 ? `<div class="hint" style="margin:6px 0 10px 2px">${esc(lan.name)}${lan.defaultRoute ? '' : ''} · not right? Press ↻ to try the next network, or run <span class="mono">ipconfig</span>.</div>` : ''}
           <div class="addr"><span class="lbl">Public</span><span class="val grow" id="pubIp">${pubIp ? esc(pubAddr) : '<a id="showPub">Show public address</a>'}</span>
             ${pubIp ? `<button class="btn sm icon ghost" data-copy="${esc(pubAddr)}" title="Copy">${icon('copy')}</button>` : ''}</div>
-          <p class="hint" style="margin:12px 0 0">People on your Wi-Fi use the LAN address. Friends anywhere else use the public one, which only works once the port is open.</p>
+          ${S.playit?.enabled && S.playit.address ? `<div class="addr"><span class="lbl">playit</span><span class="val grow">${esc(S.playit.address)}</span>
+            <button class="btn sm icon ghost" data-copy="${esc(S.playit.address)}" title="Copy">${icon('copy')}</button></div>` : ''}
+          <p class="hint" style="margin:12px 0 0">People on your Wi-Fi use the LAN address. Friends anywhere else use ${S.playit?.enabled && S.playit.address ? 'the playit address (or the public one once the port is open)' : 'the public one, which only works once the port is open'}.</p>
+          <div class="fw" id="fwRow">${firewallRow()}</div>
         </div>
         <div class="pf">${portPanel(port)}</div>
+        <div class="pf pl" id="plPanel">${playitPanel()}</div>
       </div>
     </div>
 
@@ -386,7 +411,7 @@ function renderDashboard(view) {
       <div class="row" style="margin-top:16px"><button class="btn sm" id="dashBackup">${icon('archive')} Back up now</button></div>
     </div>
 
-    <div class="card span-12">
+    <div class="card span-8">
       <div class="card-h"><h3>Folders</h3></div>
       <div class="folders">
         <button class="folder-btn" data-open="">${icon('folder')} Server</button>
@@ -409,6 +434,9 @@ function renderDashboard(view) {
   $('#openConsole').onclick = () => go('console');
   $('#dashBackup').onclick = (e) => doBackup(e.currentTarget);
   wirePortPanel(view);
+  wireFirewall(view);
+  wirePlayit(view);
+  if (S.firewall === null && S.info.platform === 'win32') refreshFirewall();
   const next = $('#lanNext');
   if (next) next.onclick = async () => {
     // Step through the addresses in a fixed order so every one can be reached.
@@ -730,10 +758,14 @@ async function renderSettings(view) {
   view.innerHTML = `<div class="tabs">
       <button class="tab ${S.settingsTab === 'server' ? 'active' : ''}" data-tab="server">Server properties</button>
       <button class="tab ${S.settingsTab === 'launcher' ? 'active' : ''}" data-tab="launcher">Launcher</button>
+      <button class="tab ${S.settingsTab === 'background' ? 'active' : ''}" data-tab="background">Background & restarts</button>
+      <button class="tab ${S.settingsTab === 'discord' ? 'active' : ''}" data-tab="discord">Discord</button>
     </div><div id="settingsBody"></div>`;
   $$('[data-tab]', view).forEach((b) => (b.onclick = () => { S.settingsTab = b.dataset.tab; renderSettings(view); }));
   const body = $('#settingsBody');
   if (S.settingsTab === 'server') renderPropsTab(body);
+  else if (S.settingsTab === 'background') renderBackgroundTab(body);
+  else if (S.settingsTab === 'discord') renderDiscordTab(body);
   else renderLauncherTab(body);
 }
 
@@ -1342,6 +1374,479 @@ function wizImportFinish(inner) {
   });
 }
 
+// ================================================================= 1.3: firewall, playit, perf, mods, background, discord
+
+// ---------------------------------------------------------------- firewall (dashboard)
+function firewallRow() {
+  if (S.info.platform !== 'win32') return '';
+  const f = S.firewall;
+  if (S.firewallBusy) return `<div class="fw-line"><span class="spinner"></span><span>Waiting for Windows… click <b>Yes</b> on the permission prompt.</span></div>`;
+  if (!f) return `<div class="fw-line muted"><span class="spinner"></span><span>Checking Windows Firewall…</span></div>`;
+  if (f.error) return `<div class="fw-line muted">${icon('shield')}<span>Couldn't check Windows Firewall. <a id="fwFix">Fix it anyway</a></span></div>`;
+  if (f.state === 'ok') return `<div class="fw-line ok">${icon('shieldCheck')}<span>Windows Firewall lets Java through${f.profile === 'Public' ? ' <span class="faint">(network set to Public)</span>' : ''}</span></div>`;
+  const msg = f.state === 'blocked'
+    ? '<b>Windows Firewall is blocking Java</b>, so other devices can’t join.'
+    : 'No firewall rule for Java yet. Other devices may not be able to join.';
+  return `<div class="fw-line ${f.state === 'blocked' ? 'err' : 'warn'}">${icon('alert')}<span>${msg}</span><button class="btn sm ${f.state === 'blocked' ? 'primary' : ''}" id="fwFix">Fix firewall</button></div>`;
+}
+let fwCheckedAt = 0;
+async function refreshFirewall(force) {
+  if (S.info.platform !== 'win32' || (!force && Date.now() - fwCheckedAt < 60000)) return;
+  fwCheckedAt = Date.now();
+  try {
+    S.firewall = await call('firewall:status');
+  } catch (e) {
+    S.firewall = { error: e.message };
+  }
+  const row = $('#fwRow');
+  if (row) { row.innerHTML = firewallRow(); wireFirewall(row); }
+}
+function wireFirewall(root) {
+  const b = $('#fwFix', root);
+  if (!b) return;
+  b.onclick = async () => {
+    S.firewallBusy = true;
+    $('#fwRow').innerHTML = firewallRow();
+    try {
+      S.firewall = await call('firewall:fix');
+      toast('Windows Firewall now lets your server through', 'ok');
+    } catch (e) {
+      toast(e.message, 'err', 7000);
+    }
+    S.firewallBusy = false;
+    const row = $('#fwRow');
+    if (row) { row.innerHTML = firewallRow(); wireFirewall(row); }
+  };
+}
+
+// ---------------------------------------------------------------- playit.gg (dashboard)
+function playitPanel() {
+  const p = S.playit || {};
+  if (S.info.platform !== 'win32' && !p.linked) {
+    return `<div class="pf-head"><b>playit.gg tunnel</b></div><div class="hint">Available in the Windows app.</div>`;
+  }
+  const head = (extra = '') => `<label class="row pf-toggle" ${p.linked ? '' : 'style="cursor:default"'}>
+      ${p.linked ? `<span class="switch"><input type="checkbox" id="plToggle" ${p.enabled ? 'checked' : ''}/><span></span></span>` : `<span class="pl-logo">${icon('link')}</span>`}
+      <span><b>playit.gg tunnel</b><span class="hint" style="display:block">No router setup needed${extra}</span></span></label>`;
+  if (p.state === 'linking') {
+    return `${head()}
+      <div class="pf-status"><span class="spinner"></span><span>${p.linkStep === 'approve' ? 'Click <b>Approve</b> on the playit.gg page in your browser…' : 'Log in or sign up on the playit.gg page that opened, then approve Spawnpoint…'}</span></div>
+      <div class="row" style="margin-top:10px"><button class="btn sm" data-ext="${esc(p.linkUrl)}">${icon('external')} Open the page again</button><button class="btn sm ghost" id="plCancel">Cancel</button></div>`;
+  }
+  if (!p.linked) {
+    return `${head()}
+      <p class="hint" style="margin:0 0 10px">Gives friends an address like <span class="mono">name.joinmc.link</span>. Works even if port forwarding doesn't (CGNAT, strict routers). Needs a free playit.gg account.</p>
+      ${p.error ? `<div class="pf-note err">${icon('alert')}<span>${esc(p.error)}</span></div>` : ''}
+      <button class="btn sm primary" id="plLink" style="margin-top:6px">${icon('link')} Set up playit.gg</button>`;
+  }
+  let status;
+  if (!p.enabled) status = `<div class="pf-status"><span class="dot"></span><span>Off. Turn it on to give friends a playit.gg address.</span></div>`;
+  else if (p.running && p.address) status = `<div class="pf-status ok"><span class="dot running"></span><span>Tunnel online: <b class="mono sel">${esc(p.address)}</b></span></div>`;
+  else if (p.running) status = `<div class="pf-status"><span class="spinner"></span><span>${esc(p.note || 'Starting the tunnel…')}</span></div>`;
+  else status = `<div class="pf-status"><span class="dot"></span><span>Starts with the server${p.address ? `. Address: <b class="mono sel">${esc(p.address)}</b>` : ''}</span></div>`;
+  return `${head()}
+    ${status}
+    ${p.enabled && p.error ? `<div class="pf-note err">${icon('alert')}<span>${esc(p.error)}</span></div>` : ''}
+    ${p.enabled && p.note && p.address ? `<div class="pf-note warn">${icon('alert')}<span>${esc(p.note)}</span></div>` : ''}
+    ${p.accountNote ? `<div class="pf-note warn">${icon('alert')}<span>${esc(p.accountNote)}</span></div>` : ''}
+    <div class="row" style="margin-top:12px;flex-wrap:wrap">
+      ${p.enabled && p.address ? `<button class="btn sm" data-copy="${esc(p.address)}">${icon('copy')} Copy address</button>` : ''}
+      <button class="btn sm ghost" id="plManage">${icon('external')} playit.gg</button>
+      <button class="btn sm ghost" id="plUnlink">Unlink</button>
+    </div>`;
+}
+function rerenderPlayit() {
+  const el = $('#plPanel');
+  if (!el) return;
+  el.innerHTML = playitPanel();
+  wirePlayit(el);
+}
+function wirePlayit(root) {
+  const set = (r) => { if (r) { S.playit = r; rerenderPlayit(); } };
+  const link = $('#plLink', root);
+  if (link) link.onclick = async () => {
+    S.playit = { ...S.playit, state: 'linking', linkStep: 'visit' };
+    rerenderPlayit();
+    try {
+      set(await call('playit:link'));
+      toast('playit.gg is linked', 'ok');
+    } catch (e) {
+      if (!/cancelled/i.test(e.message)) toast(e.message, 'err', 7000);
+      set(await call('playit:status').catch(() => null));
+    }
+  };
+  const cancel = $('#plCancel', root);
+  if (cancel) cancel.onclick = () => call('playit:cancelLink');
+  const t = $('#plToggle', root);
+  if (t) t.onchange = async () => set(await attempt(() => call('playit:enable', t.checked)));
+  const m = $('#plManage', root);
+  if (m) m.onclick = () => call('playit:openDashboard');
+  const u = $('#plUnlink', root);
+  if (u) u.onclick = async () => {
+    const ok = await confirmBox({ title: 'Unlink playit.gg?', body: 'The tunnel stops and this PC forgets its playit.gg key. Your tunnel stays in your playit.gg account, so linking again later reuses it.', ok: 'Unlink', danger: true });
+    if (ok) set(await attempt(() => call('playit:unlink')));
+  };
+  $$('[data-copy]', root).forEach((b) => (b.onclick = () => copy(b.dataset.copy)));
+}
+
+// ---------------------------------------------------------------- performance
+function chartSVG(samples, key, { max, color, unit = '', fmt = (v) => v, maxLine = null, rangeMin }) {
+  const W = 600, H = 150, pad = { l: 0, r: 0, t: 8, b: 4 };
+  const now = Date.now();
+  const from = now - rangeMin * 60000;
+  const pts = samples.filter((s) => s.t >= from);
+  const x = (t) => pad.l + ((t - from) / (now - from)) * (W - pad.l - pad.r);
+  const y = (v) => H - pad.b - (Math.max(0, Math.min(max, v)) / max) * (H - pad.t - pad.b);
+  const segs = [];
+  let cur = [];
+  for (const p of pts) {
+    if (p[key] === null || p[key] === undefined) { if (cur.length) segs.push(cur); cur = []; continue; }
+    cur.push(p);
+  }
+  if (cur.length) segs.push(cur);
+  const paths = segs.map((seg) => {
+    const line = seg.map((p, i) => `${i ? 'L' : 'M'}${x(p.t).toFixed(1)},${y(p[key]).toFixed(1)}`).join(' ');
+    const area = `${line} L${x(seg[seg.length - 1].t).toFixed(1)},${H - pad.b} L${x(seg[0].t).toFixed(1)},${H - pad.b} Z`;
+    return `<path d="${area}" fill="${color}" opacity="0.12"/><path d="${line}" fill="none" stroke="${color}" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>`;
+  }).join('');
+  const grid = [0.25, 0.5, 0.75].map((f) => `<line x1="0" x2="${W}" y1="${y(max * f)}" y2="${y(max * f)}" stroke="#252b37" stroke-width="1" vector-effect="non-scaling-stroke"/>`).join('');
+  const ml = maxLine !== null ? `<line x1="0" x2="${W}" y1="${y(maxLine)}" y2="${y(maxLine)}" stroke="#f87171" stroke-dasharray="4 4" stroke-width="1" vector-effect="non-scaling-stroke" opacity=".6"/>` : '';
+  const last = [...pts].reverse().find((p) => p[key] !== null && p[key] !== undefined);
+  return `<div class="chart-wrap"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" class="chart">${grid}${ml}${paths}</svg>
+    <div class="chart-axis"><span>${rangeMin} min ago</span><span>now</span></div>
+    ${pts.length ? '' : '<div class="chart-empty">Start the server to see live data</div>'}
+    <span class="chart-max">${fmt(max)}${unit}</span>${last ? '' : ''}</div>`;
+}
+
+function perfTiles() {
+  const s = S.perf.samples;
+  const last = [...s].reverse().find((x) => x.cpu !== null || x.memMB !== null) || {};
+  const running = isRunning() || S.status.state === 'starting';
+  const memPct = last.memMB ? Math.round((last.memMB / S.config.ramMaxMB) * 100) : null;
+  const tpsClass = last.tps === null || last.tps === undefined ? '' : last.tps >= 19 ? 'good' : last.tps >= 15 ? 'meh' : 'bad';
+  const tile = (label, value, sub, cls = '') => `<div class="card tile"><div class="tile-l">${label}</div><div class="tile-v ${cls}">${value}</div><div class="tile-s">${sub}</div></div>`;
+  return `<div class="tiles">
+    ${tile('CPU', running && last.cpu != null ? `${Math.round(last.cpu)}%` : '–', `of ${S.perf.cores || '?'} cores`)}
+    ${tile('Memory', running && last.memMB ? fmtMB(last.memMB) : '–', running && memPct !== null ? `${memPct}% of ${fmtMB(S.config.ramMaxMB)} allowed` : `${fmtMB(S.config.ramMaxMB)} allowed`)}
+    ${tile('TPS', running && last.tps != null ? last.tps.toFixed(1) : '–', last.mspt != null && running ? `${last.mspt} ms per tick` : running ? (last.tpsUnsupported ? 'not available on this version' : last.tps == null ? 'measuring…' : '20 is perfect') : '20 is perfect', tpsClass)}
+    ${tile('Players', running ? String(S.status.players.length) : '–', S.status.maxPlayers ? `of ${S.status.maxPlayers}` : 'online')}
+  </div>`;
+}
+
+function renderPerformance(view) {
+  if (!installed()) return renderNeedsSetup(view);
+  $('#pageActions').innerHTML = `<div class="tabs" style="margin:0">${[15, 60].map((m) => `<button class="tab ${S.perfRange === m ? 'active' : ''}" data-range="${m}">${m === 60 ? '1 hour' : '15 min'}</button>`).join('')}</div>`;
+  $$('[data-range]').forEach((b) => (b.onclick = () => { S.perfRange = +b.dataset.range; renderPage(); }));
+  view.innerHTML = `<div id="perfTiles">${perfTiles()}</div><div class="grid dash" id="perfCharts" style="margin-top:16px"></div>
+    <p class="hint" style="margin-top:14px">TPS is how many times per second the server updates the world. 20 is perfect; below 15 players notice lag. If memory sits near the limit, raise it in Settings → Launcher.</p>`;
+  drawPerfCharts();
+  call('perf:get').then((p) => { S.perf = p; if (S.page === 'performance') { $('#perfTiles').innerHTML = perfTiles(); drawPerfCharts(); } }).catch(() => {});
+}
+
+function drawPerfCharts() {
+  const el = $('#perfCharts');
+  if (!el) return;
+  const s = S.perf.samples || [];
+  const r = S.perfRange;
+  const maxP = Math.max(5, S.status.maxPlayers || 0, ...s.map((x) => x.players || 0));
+  const card = (title, svg) => `<div class="card span-6"><div class="card-h"><h3>${title}</h3></div>${svg}</div>`;
+  el.innerHTML = card('CPU', chartSVG(s, 'cpu', { max: 100, color: '#60a5fa', unit: '%', rangeMin: r }))
+    + card('Memory', chartSVG(s, 'memMB', { max: Math.round(S.config.ramMaxMB * 1.1), color: '#a78bfa', fmt: (v) => fmtMB(Math.round(v)), maxLine: S.config.ramMaxMB, rangeMin: r }))
+    + card('TPS', chartSVG(s, 'tps', { max: 20, color: '#34d399', rangeMin: r }))
+    + card('Players', chartSVG(s, 'players', { max: maxP, color: '#fbbf24', rangeMin: r }));
+}
+
+// ---------------------------------------------------------------- mods
+const fmtNum = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
+const modIcon = (url) => (url ? `<img class="mod-icon" src="${esc(url)}" alt="" loading="lazy"/>` : `<div class="mod-icon blank">${icon('puzzle')}</div>`);
+
+function renderMods(view) {
+  if (!installed()) return renderNeedsSetup(view);
+  const type = installed().type;
+  const supported = type !== 'vanilla';
+  const word = type === 'paper' ? 'plugin' : 'mod';
+  if (!supported && S.modsTab !== 'packs') S.modsTab = 'packs';
+  $('#pageActions').innerHTML = supported ? `
+    <button class="btn" id="modImport">${icon('download')} Import .mrpack</button>
+    <button class="btn" id="modFolder">${icon('folder')} Open folder</button>` : `<button class="btn" id="modImport">${icon('download')} Import .mrpack</button>`;
+  view.innerHTML = `
+    ${!supported ? `<div class="banner info">${icon('info')}<div>Vanilla servers can't load mods or plugins. Pick a <b>modpack</b> below to switch over automatically, or <a id="toFabric">switch to Fabric</a> (your world is kept) and add mods one by one.</div></div>` : ''}
+    ${S.modsChanged && !isStopped() ? `<div class="banner warn">${icon('alert')}<div class="grow">Restart the server to load your ${word} changes.</div><button class="btn sm" id="modRestart">${icon('restart')} Restart now</button></div>` : ''}
+    <div class="row" style="margin-bottom:16px">
+      <div class="tabs" style="margin:0">
+        ${supported ? `<button class="tab ${S.modsTab === 'installed' ? 'active' : ''}" data-mtab="installed">Installed${S.mods ? ` (${S.mods.items.length})` : ''}</button>
+        <button class="tab ${S.modsTab === 'browse' ? 'active' : ''}" data-mtab="browse">Browse ${word}s</button>` : ''}
+        ${type !== 'paper' ? `<button class="tab ${S.modsTab === 'packs' ? 'active' : ''}" data-mtab="packs">Modpacks</button>` : ''}
+      </div>
+      <div class="grow"></div>
+      <span class="small faint">from <a data-ext="https://modrinth.com">Modrinth</a> · for ${esc(TYPES[type].name)} ${esc(installed().mcVersion || '')}</span>
+    </div>
+    <div id="modBody"></div>`;
+  $$('[data-mtab]', view).forEach((b) => (b.onclick = () => { S.modsTab = b.dataset.mtab; renderMods(view); }));
+  if ($('#toFabric')) $('#toFabric').onclick = () => openWizard('new', true);
+  if ($('#modRestart')) $('#modRestart').onclick = (e) => { S.modsChanged = false; restartServer(e.currentTarget); };
+  if ($('#modFolder')) $('#modFolder').onclick = () => attempt(() => call('mods:openFolder'));
+  $('#modImport').onclick = async () => {
+    const f = await attempt(() => call('dialog:mrpack'));
+    if (f) installPackFlow({ file: f });
+  };
+  const body = $('#modBody');
+  if (S.modsTab === 'installed') renderInstalledMods(body, word);
+  else if (S.modsTab === 'browse') renderModBrowse(body, word, 'mod');
+  else renderModBrowse(body, word, 'modpack');
+}
+
+async function loadMods() {
+  S.mods = await call('mods:list');
+  return S.mods;
+}
+
+async function renderInstalledMods(body, word) {
+  if (!S.mods) body.innerHTML = '<div class="empty"><span class="spinner"></span> Reading your ' + word + 's…</div>';
+  const data = await attempt(loadMods);
+  if (!data || !body.isConnected) return;
+  const tabBtn = $('[data-mtab="installed"]');
+  if (tabBtn) tabBtn.textContent = `Installed (${data.items.length})`;
+  const ups = S.modUpdates || [];
+  const upFor = (file) => ups.find((u) => u.file === file);
+  body.innerHTML = `
+    <div class="card" style="padding:8px">
+      <div class="row" style="padding:8px 10px 12px">
+        <div class="grow small muted">${data.items.length ? `${data.items.length} ${word}${data.items.length === 1 ? '' : 's'} in <span class="mono">${esc(data.folder)}/</span>` : ''}${data.offline ? ` <span style="color:var(--warn)">· Couldn't reach Modrinth, so names may be missing</span>` : ''}</div>
+        ${ups.length ? `<button class="btn sm primary" id="modUpdAll">${icon('update')} Update all (${ups.length})</button>` : `<button class="btn sm" id="modCheck">${icon('update')} Check for updates</button>`}
+      </div>
+      ${data.items.length ? data.items.map((m) => {
+        const up = upFor(m.file);
+        return `<div class="mod-row ${m.enabled ? '' : 'off'}">
+          ${modIcon(m.iconUrl)}
+          <div class="grow" style="min-width:0">
+            <div class="mod-title">${esc(m.title)} ${m.clientOnly ? '<span class="tag pre-restore" title="This mod only does something on players’ computers">client-only</span>' : ''} ${up ? `<span class="tag manual">update: ${esc(up.to)}</span>` : ''}</div>
+            <div class="mod-sub">${m.versionNumber ? esc(m.versionNumber) + ' · ' : ''}<span class="mono">${esc(m.file)}</span></div>
+          </div>
+          <label class="switch" title="${m.enabled ? 'Enabled' : 'Disabled'}"><input type="checkbox" data-mtoggle="${esc(m.file)}" ${m.enabled ? 'checked' : ''}/><span></span></label>
+          <button class="btn sm ghost icon" data-mremove="${esc(m.file)}" data-title="${esc(m.title)}" title="Remove">${icon('trash')}</button>
+        </div>`;
+      }).join('') : `<div class="empty" style="padding:40px">No ${word}s yet. Find some in <a id="toBrowse">Browse ${word}s</a>${installed().type !== 'paper' ? ' or install a modpack' : ''}.</div>`}
+    </div>`;
+  if ($('#toBrowse')) $('#toBrowse').onclick = () => { S.modsTab = 'browse'; renderPage(); };
+  if ($('#modCheck')) $('#modCheck').onclick = async (e) => {
+    const r = await attempt(() => call('mods:updates'), e.currentTarget);
+    if (r) { S.modUpdates = r; toast(r.length ? `${r.length} update${r.length === 1 ? '' : 's'} available` : 'Everything is up to date', 'ok', 2500); renderInstalledMods(body, word); }
+  };
+  if ($('#modUpdAll')) $('#modUpdAll').onclick = async (e) => {
+    const r = await attempt(() => call('mods:updateAll'), e.currentTarget);
+    if (r) { S.modUpdates = []; S.modsChanged = true; toast(`Updated ${r.length} ${word}${r.length === 1 ? '' : 's'}`, 'ok'); renderPage(); }
+  };
+  $$('[data-mtoggle]', body).forEach((c) => (c.onchange = async () => {
+    await attempt(() => call('mods:toggle', { file: c.dataset.mtoggle, enabled: c.checked }));
+    S.modsChanged = true;
+    renderPage();
+  }));
+  $$('[data-mremove]', body).forEach((b) => (b.onclick = async () => {
+    const ok = await confirmBox({ title: `Remove ${b.dataset.title}?`, body: `<span class="mono">${esc(b.dataset.mremove)}</span> will be deleted from the ${esc(data.folder)} folder.`, ok: 'Remove', danger: true });
+    if (!ok) return;
+    await attempt(() => call('mods:remove', b.dataset.mremove));
+    S.modsChanged = true;
+    S.modUpdates = (S.modUpdates || []).filter((u) => u.file !== b.dataset.mremove);
+    renderPage();
+  }));
+}
+
+let modSearchTimer = null;
+async function renderModBrowse(body, word, kind) {
+  const q = S.modSearch;
+  if (q.kind !== kind) Object.assign(q, { kind, query: '', results: null });
+  body.innerHTML = `
+    <div class="row" style="margin-bottom:14px">
+      <div style="position:relative" class="grow"><input class="input" id="modQ" placeholder="Search ${kind === 'modpack' ? 'server modpacks' : `${word}s`}…" value="${esc(q.query)}" style="padding-left:34px"/>
+        <span style="position:absolute;left:11px;top:10px;width:16px;height:16px;color:var(--faint)">${icon('search')}</span></div>
+      <select class="input" id="modSort" style="width:190px">${[['relevance', 'Most relevant'], ['downloads', 'Most downloaded'], ['updated', 'Recently updated'], ['newest', 'Newest']].map(([v, l]) => `<option value="${v}" ${q.index === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+    </div>
+    <div id="modResults"><div class="empty"><span class="spinner"></span></div></div>`;
+  const run = async () => {
+    const res = $('#modResults');
+    if (!res) return;
+    const r = await call('mods:search', { query: q.query, index: q.index, kind }).catch((e) => ({ error: e.message }));
+    if (!res.isConnected) return;
+    if (r.error) { res.innerHTML = `<div class="banner err">${icon('alert')}<div>${esc(r.error)}</div></div>`; return; }
+    q.results = r;
+    if (!S.mods && kind === 'mod') await loadMods().catch(() => {});
+    const have = new Set((S.mods?.items || []).map((m) => m.projectId).filter(Boolean));
+    res.innerHTML = r.hits.length ? `<div class="mod-grid">${r.hits.map((h) => `
+      <div class="card mod-card">
+        <div class="row" style="align-items:flex-start">${modIcon(h.iconUrl)}
+          <div class="grow" style="min-width:0"><div class="mod-title">${esc(h.title)}</div><div class="mod-sub">by ${esc(h.author)} · ${fmtNum(h.downloads)} downloads</div></div></div>
+        <p class="mod-desc">${esc(h.description)}</p>
+        <div class="row">
+          ${kind === 'modpack' ? `<span class="small faint grow">${esc(h.versions.slice(-1)[0] || '')}</span>` : '<span class="grow"></span>'}
+          <button class="btn sm ghost" data-ext="https://modrinth.com/${kind === 'modpack' ? 'modpack' : word}/${esc(h.slug)}">${icon('external')}</button>
+          ${have.has(h.projectId) ? `<button class="btn sm" disabled>${icon('check')} Installed</button>`
+            : `<button class="btn sm primary" data-minstall="${esc(h.projectId)}" data-title="${esc(h.title)}">${icon('download')} Install</button>`}
+        </div>
+      </div>`).join('')}</div>` : `<div class="empty" style="padding:40px">Nothing found${q.query ? ` for “${esc(q.query)}”` : ''}.</div>`;
+    $$('[data-minstall]', res).forEach((b) => (b.onclick = () => (kind === 'modpack' ? installPackFlow({ projectId: b.dataset.minstall }) : installMod(b))));
+  };
+  $('#modQ').oninput = (e) => { q.query = e.target.value; clearTimeout(modSearchTimer); modSearchTimer = setTimeout(run, 350); };
+  $('#modSort').onchange = (e) => { q.index = e.target.value; run(); };
+  $('#modQ').focus();
+  run();
+}
+
+async function installMod(btn) {
+  btn.innerHTML = '<span class="spinner"></span> Installing…';
+  const r = await attempt(() => call('mods:install', btn.dataset.minstall), btn);
+  if (!r) { btn.innerHTML = `${icon('download')} Install`; return; }
+  const deps = r.filter((x) => x.dependency);
+  toast(`Installed ${r[0].title}${deps.length ? ` + ${deps.map((d) => d.title).join(', ')}` : ''}`, 'ok', 4000);
+  S.modsChanged = true;
+  btn.innerHTML = `${icon('check')} Installed`;
+  btn.className = 'btn sm';
+  btn.disabled = true;
+  loadMods().catch(() => {});
+}
+
+async function installPackFlow(src) {
+  let pack;
+  try {
+    pack = await call('mods:readPack', src);
+  } catch (e) {
+    return toast(e.message, 'err', 6000);
+  }
+  const i = pack.info;
+  const typeName = (t) => TYPES[t]?.name || t;
+  if (!pack.supported) return toast(`${i.name} uses ${i.loader || 'an unsupported loader'}, which Spawnpoint can't run yet.`, 'err', 7000);
+  const needSwitch = !pack.matches;
+  const body = `<b>${esc(i.name)}</b> ${esc(i.version || '')} · ${typeName(i.loader)} ${esc(i.mcVersion)}<br/>
+    ${i.serverFiles} file${i.serverFiles === 1 ? "" : "s"} for the server${i.clientOnlyFiles ? ` (${i.clientOnlyFiles} client-only files are skipped)` : ''}.<br/><br/>
+    ${needSwitch ? `Your server is <b>${typeName(pack.current?.type)} ${esc(pack.current?.mcVersion || '')}</b>, so it will be switched to <b>${typeName(i.loader)} ${esc(i.mcVersion)}</b>. Your world is kept, but <b>back it up first</b> if you're changing Minecraft version.<br/><br/>` : ''}
+    Existing files with the same names (configs, mods) are overwritten. Everyone joining needs the same modpack installed in their launcher.`;
+  if (!isStopped()) return toast('Stop the server before installing a modpack', 'err');
+  const ok = await confirmBox({ title: `Install ${i.name}?`, body, ok: needSwitch ? 'Switch and install' : 'Install' });
+  if (!ok) return;
+  try {
+    const r = await call('mods:installPack', { id: pack.id, switchServer: needSwitch });
+    S.config = r.config;
+    S.mods = null;
+    S.modUpdates = null;
+    S.modsTab = 'installed';
+    toast(`${r.name} installed (${r.files} files)`, 'ok', 5000);
+    renderAll();
+  } catch (e) {
+    toast(e.message, 'err', 8000);
+  }
+}
+
+// ---------------------------------------------------------------- settings: background & restarts
+async function renderBackgroundTab(body) {
+  const c = S.config;
+  const bg = c.background;
+  const sc = c.schedule;
+  const next = await call('schedule:next').catch(() => null);
+  if (!body.isConnected) return;
+  const tog = (id, on, title, desc) => `<label class="toggle-row"><div class="grow"><div class="t">${title}</div><div class="d">${desc}</div></div>
+    <span class="switch"><input type="checkbox" id="${id}" ${on ? 'checked' : ''}/><span></span></span></label>`;
+  body.innerHTML = `
+    <div class="section-title">Running in the background</div>
+    <div class="toggles">
+      ${tog('bgTray', bg.closeToTray, 'Keep running when closed', 'The X button hides Spawnpoint to the tray (by the clock). Right-click the tray icon to quit.')}
+      ${tog('bgLogin', bg.startWithWindows, 'Start with Windows', 'Opens quietly in the tray when you sign in')}
+      ${tog('bgAuto', bg.autoStartServer, 'Start the server automatically', 'Starts your Minecraft server whenever Spawnpoint opens')}
+    </div>
+    ${bg.startWithWindows && bg.autoStartServer ? `<div class="hint" style="margin-top:10px">${icon('check', 'style="width:13px;height:13px;vertical-align:-2px;color:var(--accent)"')} The server will come back on its own after the PC restarts.</div>` : ''}
+
+    <div class="section-title">Daily restart</div>
+    <div class="card">
+      <label class="row" style="gap:12px;cursor:pointer"><span class="switch"><input type="checkbox" id="scOn" ${sc.enabled ? 'checked' : ''}/><span></span></span>
+        <div class="grow"><div style="font-weight:600">Restart the server every day</div><div class="hint">Keeps long-running servers smooth. Players get warnings in chat 10, 5, 2 and 1 minutes before, then a countdown.</div></div></label>
+      <div class="row" style="margin-top:16px;gap:18px;flex-wrap:wrap">
+        <div class="field" style="width:160px"><label>At</label><input class="input" type="time" id="scTime" value="${esc(sc.time)}"/></div>
+        <label class="row small" style="gap:10px;cursor:pointer;margin-top:18px"><span class="switch"><input type="checkbox" id="scBackup" ${sc.backup ? 'checked' : ''}/><span></span></span>Make a backup while it's down</label>
+      </div>
+      ${sc.enabled && next ? `<div class="hint" style="margin-top:12px">Next restart: <b style="color:var(--text)">${fmtDate(next)}</b> (only if the server is running then).</div>` : ''}
+    </div>`;
+  const save = async (patch) => {
+    const r = await attempt(() => call('config:set', patch));
+    if (r) S.config = r;
+    renderBackgroundTab(body);
+  };
+  $('#bgTray').onchange = (e) => save({ background: { closeToTray: e.target.checked } });
+  $('#bgLogin').onchange = (e) => save({ background: { startWithWindows: e.target.checked } });
+  $('#bgAuto').onchange = (e) => save({ background: { autoStartServer: e.target.checked } });
+  $('#scOn').onchange = (e) => save({ schedule: { enabled: e.target.checked } });
+  $('#scTime').onchange = (e) => /^\d{2}:\d{2}$/.test(e.target.value) && save({ schedule: { time: e.target.value } });
+  $('#scBackup').onchange = (e) => save({ schedule: { backup: e.target.checked } });
+}
+
+// ---------------------------------------------------------------- settings: discord
+const DISCORD_EVENTS = [
+  ['online', 'Server online', 'With the address to join'],
+  ['offline', 'Server stopped', ''],
+  ['crash', 'Crashes', ''],
+  ['join', 'Player joins', ''],
+  ['leave', 'Player leaves', ''],
+  ['restart', 'Daily restart', ''],
+];
+
+function renderDiscordTab(body) {
+  const d = S.config.discord;
+  const bot = S.discordBot || { state: 'off' };
+  const botState = { off: 'Not connected', connecting: 'Connecting…', online: 'Online', error: 'Error' }[bot.state];
+  body.innerHTML = `
+    <div class="section-title">Announcements</div>
+    <div class="card">
+      <div class="row" style="align-items:flex-start;gap:14px"><span class="pl-logo" style="color:#8b9cf7">${icon('discord')}</span>
+        <div class="grow"><div style="font-weight:600">Post server updates to a Discord channel</div>
+          <div class="hint">In Discord: <b>channel settings → Integrations → Webhooks → New Webhook → Copy Webhook URL</b>, then paste it here.</div></div></div>
+      <div class="row" style="margin-top:14px"><input class="input mono" id="dcHook" placeholder="https://discord.com/api/webhooks/…" value="${esc(d.webhookUrl)}" spellcheck="false"/>
+        <button class="btn" id="dcTest">Test</button><button class="btn primary" id="dcSave">Save</button></div>
+      <div class="dc-events">${DISCORD_EVENTS.map(([k, label]) => `<label class="row small" style="gap:8px;cursor:pointer"><input type="checkbox" data-dcev="${k}" ${d.events[k] ? 'checked' : ''} style="accent-color:var(--accent-2)"/>${label}</label>`).join('')}</div>
+    </div>
+
+    <div class="section-title">Bot commands</div>
+    <div class="card">
+      <div class="row" style="gap:12px"><div class="grow"><div style="font-weight:600">Let friends control the server from Discord</div>
+        <div class="hint">Adds <span class="mono">/status</span>, <span class="mono">/players</span> and <span class="mono">/start</span> for everyone, plus <span class="mono">/stop</span>, <span class="mono">/restart</span> and <span class="mono">/whitelist</span> for people with Manage Server. Works while Spawnpoint is open (it can sit in the tray).</div></div>
+        <span class="chip ${bot.state === 'online' ? 'running' : bot.state === 'error' ? 'crashed' : bot.state === 'connecting' ? 'starting' : ''}">${botState}</span></div>
+      ${bot.state === 'online' ? `
+        <div class="kv" style="margin-top:16px"><div>Bot</div><div>${esc(bot.name)}</div><div>In servers</div><div>${bot.guilds?.length ? esc(bot.guilds.join(', ')) : '<span style="color:var(--warn)">None yet. Invite it below.</span>'}</div></div>
+        <div class="row" style="margin-top:14px"><button class="btn primary" data-ext="${esc(bot.inviteUrl || '')}">${icon('external')} Invite to a Discord server</button>
+          <button class="btn ghost" id="dcOff">Disconnect</button><button class="btn ghost" id="dcForget">Disconnect and forget token</button></div>` : `
+        <ol class="steps-list">
+          <li>Open the <a data-ext="https://discord.com/developers/applications">Discord Developer Portal</a> and click <b>New Application</b> (name it e.g. "Spawnpoint").</li>
+          <li>Go to <b>Bot</b>, click <b>Reset Token</b>, and copy the token.</li>
+          <li>Paste it here and click <b>Connect</b>. Then use <b>Invite</b> to add the bot to your server.</li>
+        </ol>
+        ${bot.error ? `<div class="banner err">${icon('alert')}<div>${esc(bot.error)}</div></div>` : ''}
+        <div class="row"><input class="input mono" type="password" id="dcToken" placeholder="${d.hasBotToken ? 'Saved token (leave empty to reuse it)' : 'Bot token'}" autocomplete="off" spellcheck="false"/>
+          <button class="btn primary" id="dcConnect">Connect</button></div>
+        <div class="hint" style="margin-top:6px">The token is stored encrypted on this PC and never leaves it except to log in to Discord.</div>`}
+    </div>`;
+  const hook = $('#dcHook');
+  $('#dcTest').onclick = (e) => attempt(async () => { await call('discord:testWebhook', hook.value.trim()); toast('Sent a test message to Discord', 'ok'); }, e.currentTarget);
+  $('#dcSave').onclick = async (e) => {
+    const url = hook.value.trim();
+    if (url) {
+      const ok = await attempt(() => call('discord:testWebhook', url), e.currentTarget);
+      if (ok === undefined) return;
+    }
+    const r = await attempt(() => call('config:set', { discord: { webhookUrl: url } }));
+    if (r) { S.config = r; toast(url ? 'Saved. Updates will be posted there.' : 'Announcements turned off', 'ok'); }
+  };
+  $$('[data-dcev]', body).forEach((c) => (c.onchange = async () => {
+    const r = await attempt(() => call('config:set', { discord: { events: { [c.dataset.dcev]: c.checked } } }));
+    if (r) S.config = r;
+  }));
+  if ($('#dcConnect')) $('#dcConnect').onclick = async (e) => {
+    const b = e.currentTarget;
+    b.innerHTML = '<span class="spinner"></span> Connecting…';
+    const r = await attempt(() => call('discord:connect', $('#dcToken').value), b);
+    if (r) { S.discordBot = r; S.config = await call('config:get'); toast('Bot connected', 'ok'); }
+    renderDiscordTab(body);
+  };
+  if ($('#dcOff')) $('#dcOff').onclick = async () => { S.discordBot = await call('discord:disconnect', false); S.config = await call('config:get'); renderDiscordTab(body); };
+  if ($('#dcForget')) $('#dcForget').onclick = async () => { S.discordBot = await call('discord:disconnect', true); S.config = await call('config:get'); renderDiscordTab(body); };
+}
+
 // ---------------------------------------------------------------- boot
 async function refreshProps() {
   if (!S.config?.serverDir) return;
@@ -1433,6 +1938,9 @@ async function boot() {
   const [info, config, status, port, update] = await Promise.all([call('app:info'), call('config:get'), call('server:status'), call('net:portStatus'), call('update:status')]);
   S.port = port;
   S.update = update;
+  S.playit = await call('playit:status').catch(() => null);
+  S.discordBot = await call('discord:status').catch(() => ({ state: 'off' }));
+  call('perf:get').then((p) => (S.perf = p)).catch(() => {});
   S.info = info;
   S.config = config;
   S.busy = info.busy;
@@ -1457,6 +1965,12 @@ async function boot() {
   });
   window.sp.onProgress((p) => { S.progress = p; renderTask(); });
   window.sp.onUpdate((u) => { S.update = u; renderUpdate(); });
+  window.sp.onPlayit((p) => { S.playit = { ...p, enabled: S.playit?.enabled ?? S.config.playit?.enabled }; if (S.page === 'dashboard') rerenderPlayit(); });
+  window.sp.onDiscordBot((b) => { S.discordBot = b; if (S.page === 'settings' && S.settingsTab === 'discord' && !$('#dcToken:focus')) renderPage(); });
+  window.sp.onPerf((smp) => {
+    S.perf.samples = [...(S.perf.samples || []), smp].slice(-720);
+    if (S.page === 'performance') { $('#perfTiles').innerHTML = perfTiles(); drawPerfCharts(); }
+  });
   window.sp.onPortStatus((p) => {
     S.port = { ...p, enabled: S.config.portForward?.enabled !== false };
     if (p.state === 'off' || p.state === 'opening') S.portCheck = null;

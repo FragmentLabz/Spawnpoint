@@ -20,16 +20,24 @@ Spawnpoint updates itself. It checks this repo's releases when it starts and eve
 - **Java:** finds Java already on your PC (including the Minecraft Launcher's own copies) and can download the right version (Eclipse Temurin) for you.
 - **Console:** live log with colours, filter, and a command box with history (↑ / ↓).
 - **Players:** who's online (kick / op / ban), whitelist, operators and bans. Works offline too by editing the files directly.
+- **Mods & plugins (Modrinth):** browse and install mods (Fabric, Forge, NeoForge) or plugins (Paper) for your exact version, with required dependencies pulled in automatically. Update everything in one click, switch mods on and off, and install whole **modpacks** (from Modrinth or a `.mrpack` file). If a pack needs a different Minecraft version or loader, Spawnpoint switches the server for you and keeps your world.
+- **Performance:** live CPU, memory, TPS (server lag) and player charts for the last 15 minutes or hour.
 - **Settings:** a friendly editor for `server.properties`, plus RAM, Java, JVM flags (Aikar's) and auto-restart on crash.
 - **Backups:** one-click or scheduled zip backups of the world, safe while people are playing. Restore makes a backup of the current world first.
+- **Background mode:** closing the window keeps everything running in the system tray. Optionally start with Windows and start the server automatically, so it comes back after a PC restart.
+- **Daily restart:** restart at a set time with chat warnings (10, 5, 2, 1 minutes, then a countdown), plus a backup while it's down.
+- **Discord:** post "server online", crashes and joins to a channel with a webhook, and/or add a bot with `/status`, `/players`, `/start` for everyone and `/stop`, `/restart`, `/whitelist` for admins.
 - **Port forwarding:** opens the server port on your router automatically with UPnP while the server runs, and closes it when it stops. A **Check from internet** button tests whether friends can actually reach you, and it warns you if your provider uses CGNAT (where forwarding can't work).
+- **playit.gg tunnel:** link a free playit.gg account in a couple of clicks and friends get an address like `name.joinmc.link` that works without any router setup.
+- **Windows Firewall:** shows whether Java is allowed through and fixes it in one click (Windows asks for permission once).
 - **Import:** point it at an existing server folder (for example one from Crafty Controller) and it runs that instead.
 
 ## Where things live
 
 - Server files: `C:\Users\<you>\Spawnpoint\server` by default (you can choose another folder).
 - Backups: the `backups` folder inside the server folder (changeable on the Backups page).
-- App settings and downloaded Java: `%APPDATA%\Spawnpoint`.
+- App settings, downloaded Java and the playit.gg program: `%APPDATA%\Spawnpoint`.
+- playit.gg's key: `%LOCALAPPDATA%\playit_gg\playit.toml` (shared with the official playit program).
 
 ## Building from source
 
@@ -50,4 +58,4 @@ git push
 
 If there's no release for that version yet, the workflow builds `Spawnpoint-Setup-1.2.1.exe` and publishes it with `latest.yml`, and everyone's copy of Spawnpoint picks it up.
 
-Project layout: `main.js` (Electron main process and IPC), `preload.js`, `lib/` (server process, installers, Java, properties, players, backups), `renderer/` (the UI: plain HTML, CSS and JS).
+Project layout: `main.js` (Electron main process, tray and IPC), `preload.js`, `lib/` (server process, installers, Java, properties, players, backups, UPnP, playit.gg, Discord, Modrinth mods, firewall, performance), `renderer/` (the UI: plain HTML, CSS and JS).

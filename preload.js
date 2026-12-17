@@ -23,4 +23,7 @@ contextBridge.exposeInMainWorld('sp', {
   onQuitting: on('app:quitting'),
   onPortStatus: on('net:portStatus'),
   onUpdate: on('update:status'),
+  onPerf: on('perf:sample'),
+  onPlayit: on('playit:status'),
+  onDiscordBot: on('discord:bot'),
 });

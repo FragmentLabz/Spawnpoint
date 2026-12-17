@@ -1,7 +1,7 @@
 // Test hook: lets automated UI tests replace network calls. Unused in normal runs.
 if (process.env.SPAWNPOINT_MOCK_FETCH) require(process.env.SPAWNPOINT_MOCK_FETCH);
 
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, Tray, nativeImage, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -18,6 +18,11 @@ const { PortForwarder, isPrivateIp } = require('./lib/upnp');
 const { lanAddresses } = require('./lib/netinfo');
 const { getText, UA } = require('./lib/http');
 const { autoUpdater } = require('electron-updater');
+const firewall = require('./lib/firewall');
+const mods = require('./lib/mods');
+const { PerfMonitor } = require('./lib/perf');
+const { Playit } = require('./lib/playit');
+const { DiscordLink } = require('./lib/discord');
 
 if (!app.requestSingleInstanceLock()) app.quit();
 
@@ -25,7 +30,9 @@ const config = new Config(app.getPath('userData'));
 const server = new ServerManager();
 const javaRoot = path.join(app.getPath('userData'), 'java');
 let win = null;
+let tray = null;
 let quitting = false;
+const startHidden = process.argv.includes('--hidden'); // launched by "Start with Windows"
 let busy = null; // name of a long task in progress (install / backup / restore)
 
 function send(channel, payload) {
@@ -81,7 +88,7 @@ function createWindow() {
     minHeight: 640,
     backgroundColor: '#0d0f13',
     title: 'Spawnpoint',
-    icon: path.join(__dirname, 'build', 'icon.png'),
+    icon: path.join(__dirname, 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
     titleBarStyle: 'hidden',
     titleBarOverlay: { color: '#0d0f13', symbolColor: '#c3c9d6', height: 38 },
     show: false,
@@ -93,7 +100,9 @@ function createWindow() {
     },
   });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => {
+    if (!startHidden) win.show();
+  });
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/.test(url)) shell.openExternal(url);
     return { action: 'deny' };
@@ -101,37 +110,129 @@ function createWindow() {
   win.webContents.on('will-navigate', (e) => e.preventDefault());
 
   win.on('close', async (e) => {
-    if (quitting || server.state === 'stopped') return;
+    if (quitting) return;
     e.preventDefault();
-    const { response } = await dialog.showMessageBox(win, {
-      type: 'question',
-      buttons: ['Stop server and quit', 'Cancel'],
-      defaultId: 0,
-      cancelId: 1,
-      title: 'Server is running',
-      message: 'Your Minecraft server is still running.',
-      detail: 'Spawnpoint will save the world and stop the server safely before closing.',
-    });
-    if (response !== 0) return;
-    quitting = true;
-    send('app:quitting');
-    await server.stop();
-    await Promise.race([forwarder.close(), new Promise((r) => setTimeout(r, 5000))]);
-    app.quit();
+    if (config.get().background.closeToTray && tray) {
+      win.hide();
+      if (!config.get().trayHintShown) {
+        config.set({ trayHintShown: true });
+        tray.displayBalloon?.({ title: 'Spawnpoint is still running', content: 'Your server keeps running in the background. Right-click this icon to quit.', iconType: 'info' });
+      }
+      return;
+    }
+    if (server.state !== 'stopped' || server.restartTimer) {
+      const { response } = await dialog.showMessageBox(win, {
+        type: 'question',
+        buttons: ['Stop server and quit', 'Cancel'],
+        defaultId: 0,
+        cancelId: 1,
+        title: 'Server is running',
+        message: 'Your Minecraft server is still running.',
+        detail: 'Spawnpoint will save the world and stop the server safely before closing.',
+      });
+      if (response !== 0) return;
+    }
+    quitApp();
   });
 }
 
-app.on('second-instance', () => {
-  if (win) {
-    if (win.isMinimized()) win.restore();
-    win.focus();
-  }
-});
+function showWindow() {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+/** Stop everything properly: server (world saved), router port, tunnel, Discord bot. */
+async function shutdown() {
+  quitting = true;
+  send('app:quitting');
+  if (server.state !== 'stopped' || server.restartTimer) await server.stop();
+  await Promise.race([
+    Promise.all([forwarder.close(), playit.stop(), discord.disconnect()]),
+    new Promise((r) => setTimeout(r, 6000)),
+  ]);
+}
+
+let quitStarted = false;
+async function quitApp() {
+  if (quitStarted) return;
+  quitStarted = true;
+  await shutdown();
+  if (tray) tray.destroy();
+  app.quit();
+}
+
+// ---------- tray ----------
+function trayMenu() {
+  const st = server.state;
+  const running = st === 'running' || st === 'starting';
+  return Menu.buildFromTemplate([
+    { label: 'Open Spawnpoint', click: showWindow },
+    { type: 'separator' },
+    { label: running ? 'Stop server' : 'Start server', enabled: st !== 'stopping' && !!config.get().installed,
+      click: () => (running ? server.stop() : startServerSafely().catch((e) => server.info(`Couldn't start: ${e.message}`))) },
+    { label: 'Restart server', enabled: st === 'running', click: () => server.restart(config.get()).catch(() => {}) },
+    { type: 'separator' },
+    { label: 'Quit Spawnpoint', click: () => quitApp() },
+  ]);
+}
+
+function updateTray() {
+  if (!tray) return;
+  const n = server.players.size;
+  const label = { running: `Online · ${n} player${n === 1 ? '' : 's'}`, starting: 'Starting…', stopping: 'Stopping…', stopped: 'Offline' }[server.state];
+  tray.setToolTip(`Spawnpoint · ${label}`);
+  tray.setContextMenu(trayMenu());
+}
+
+function createTray() {
+  const icon = nativeImage.createFromPath(path.join(__dirname, 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png'));
+  tray = new Tray(icon.isEmpty() ? icon : icon.resize({ width: 16, height: 16 }));
+  tray.on('click', showWindow);
+  tray.on('double-click', showWindow);
+  updateTray();
+}
+
+function applyLoginItem() {
+  if (!app.isPackaged) return; // in development this would register electron.exe instead
+  try {
+    app.setLoginItemSettings({ openAtLogin: !!config.get().background.startWithWindows, args: ['--hidden'] });
+  } catch { /* not supported here */ }
+}
+
+async function startServerSafely() {
+  if (busy) throw new Error(`Please wait for the current ${busy} to finish`);
+  if (server.state !== 'stopped') return;
+  server.start(config.get());
+}
+
+app.on('second-instance', showWindow);
 app.whenReady().then(() => {
   createWindow();
+  try {
+    createTray();
+  } catch (e) {
+    console.error('Tray unavailable:', e.message);
+  }
+  applyLoginItem();
   setupUpdates();
+  startDiscordBot();
+  const c = config.get();
+  if (c.background.autoStartServer && c.installed && c.eulaAccepted) {
+    setTimeout(() => startServerSafely().catch((e) => server.info(`Auto-start failed: ${e.message}`)), 2500);
+  }
 });
-app.on('window-all-closed', () => app.quit());
+app.on('window-all-closed', () => {
+  if (quitting) app.quit();
+});
+app.on('before-quit', (e) => {
+  // e.g. Windows shutting down or the updater: make sure the server stops cleanly first.
+  if (!quitStarted && !updateInstalling) {
+    e.preventDefault();
+    quitApp();
+  }
+});
 
 // ---------- helpers ----------
 
@@ -182,12 +283,20 @@ handle('app:info', async () => ({
   localIPs: await localIPs(),
   busy,
 }));
-handle('config:get', () => config.get());
+// The renderer never sees the encrypted bot token, just whether one is saved.
+function redact(c) {
+  const out = { ...c, discord: { ...c.discord, hasBotToken: !!c.discord.botTokenEnc } };
+  delete out.discord.botTokenEnc;
+  return out;
+}
+handle('config:get', () => redact(config.get()));
 handle('config:set', (patch) => {
   const before = config.get();
   const after = config.set(patch);
   if (server.cfg && before !== after) server.cfg = { ...server.cfg, autoRestart: after.autoRestart };
-  return after;
+  if (patch.background && 'startWithWindows' in patch.background) applyLoginItem();
+  if (patch.discord && 'webhookUrl' in patch.discord) after.discord = { ...after.discord };
+  return redact(after);
 });
 handle('net:lan', () => localIPs());
 handle('net:setLan', async (address) => {
@@ -297,9 +406,8 @@ handle('install:import', ({ dir, type, mcVersion, launchArgs, javaPath }) => {
 // ---------- server ----------
 
 handle('server:status', () => ({ ...server.status(), lines: server.lines }));
-handle('server:start', () => {
-  if (busy) throw new Error(`Please wait for the current ${busy} to finish`);
-  server.start(config.get());
+handle('server:start', async () => {
+  await startServerSafely();
   return server.status();
 });
 handle('server:stop', async () => {
@@ -379,6 +487,7 @@ setInterval(() => {
 // ---------- auto-updates (GitHub Releases: FragmentLabz/Spawnpoint) ----------
 // Downloads new versions in the background. Installing asks first (the "Update ready" button);
 // if the person never clicks it, the update installs the next time the app closes.
+let updateInstalling = false;
 let updateStatus = { state: app.isPackaged ? 'idle' : 'dev', version: app.getVersion() };
 
 function setUpdate(patch) {
@@ -416,10 +525,302 @@ handle('update:check', async () => {
 });
 handle('update:install', async () => {
   if (updateStatus.state !== 'ready') throw new Error('No update is ready yet');
-  quitting = true;
-  send('app:quitting');
   // Shut the Minecraft server down properly first, so the world is saved and the port is closed.
-  if (server.state !== 'stopped' || server.restartTimer) await server.stop();
-  await Promise.race([forwarder.close(), new Promise((r) => setTimeout(r, 5000))]);
+  await shutdown();
+  updateInstalling = true;
+  quitStarted = true;
+  if (tray) tray.destroy();
   setImmediate(() => autoUpdater.quitAndInstall(true, true));
 });
+
+
+// =====================================================================================
+// 1.3 features: performance, Discord, playit.gg, scheduled restarts, firewall, mods
+// =====================================================================================
+
+// ---------- performance ----------
+const perf = new PerfMonitor(server);
+perf.on('sample', (smp) => send('perf:sample', smp));
+handle('perf:get', () => perf.snapshot());
+
+// ---------- server events → tray, Discord, playit ----------
+let prevPlayers = new Set();
+let lastNotifiedState = 'stopped';
+server.on('state', (st) => {
+  updateTray();
+  // Joins and leaves
+  const now = new Set(st.players);
+  for (const p of now) if (!prevPlayers.has(p)) discord.notify('join', { name: p, count: now.size });
+  for (const p of prevPlayers) if (!now.has(p)) discord.notify('leave', { name: p, count: now.size });
+  prevPlayers = now;
+  // Online / offline / crash (once per change)
+  if (st.state !== lastNotifiedState && (st.state === 'running' || st.state === 'stopped')) {
+    const was = lastNotifiedState;
+    lastNotifiedState = st.state;
+    if (st.state === 'running') {
+      const i = config.get().installed || {};
+      discord.notify('online', { address: friendAddress(), version: `${i.type || ''} ${i.mcVersion || ''}`.trim() });
+    } else if (was !== 'stopped') {
+      setTimeout(() => {
+        if (server.lastExit?.crashed) discord.notify('crash', { restarting: !!server.restartTimer });
+        else if (!scheduledRestartInProgress) discord.notify('offline');
+      }, 0);
+    }
+  }
+  // playit tunnel follows the server
+  if (st.state === 'starting' && config.get().playit.enabled) {
+    playit.start(serverPortNumber(), (p) => send('task:progress', p)).then(() => send('task:progress', null));
+  }
+  if (st.state === 'stopped') {
+    setTimeout(() => {
+      if (server.state === 'stopped' && !server.restartTimer) playit.stop();
+    }, 0);
+  }
+});
+
+/** The address to give friends: playit.gg if it's on, otherwise the public IP when the port is open. */
+function friendAddress() {
+  if (config.get().playit.enabled && playit.status.address) return playit.status.address;
+  const port = serverPortNumber();
+  const ip = forwarder.status.state === 'open' && !forwarder.status.cgnat ? forwarder.status.externalIp : null;
+  return ip ? `${ip}${port === 25565 ? '' : ':' + port}` : null;
+}
+
+// ---------- Discord ----------
+const discord = new DiscordLink({
+  getConfig: () => config.get().discord,
+  actions: {
+    status: () => ({
+      state: server.state,
+      players: [...server.players],
+      maxPlayers: server.maxPlayers,
+      title: (() => { const i = config.get().installed; return i ? `${i.type[0].toUpperCase() + i.type.slice(1)} ${i.mcVersion || ''}`.trim() : 'Minecraft server'; })(),
+      address: friendAddress(),
+    }),
+    start: () => startServerSafely(),
+    stop: () => server.stop(),
+    restart: () => server.restart(config.get()),
+    whitelistAdd: (name) => players.act(requireDir(), server, { action: 'whitelist-add', name }),
+  },
+});
+discord.on('bot', (b) => send('discord:bot', b));
+discord.on('error', (m) => server.info(`Discord: ${m}`));
+
+function decryptToken() {
+  const enc = config.get().discord.botTokenEnc;
+  if (!enc) return null;
+  try {
+    return safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(Buffer.from(enc, 'base64')) : Buffer.from(enc, 'base64').toString('utf8');
+  } catch {
+    return null;
+  }
+}
+
+function startDiscordBot() {
+  const c = config.get().discord;
+  const token = decryptToken();
+  if (c.botEnabled && token) discord.connect(token).catch(() => {});
+}
+
+handle('discord:status', () => discord.bot);
+handle('discord:testWebhook', (url) => discord.testWebhook(url));
+handle('discord:connect', async (token) => {
+  token = (token || '').trim() || decryptToken();
+  if (!token) throw new Error('Paste your bot token first');
+  const bot = await discord.connect(token);
+  const enc = safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(token).toString('base64') : Buffer.from(token).toString('base64');
+  config.set({ discord: { botEnabled: true, botTokenEnc: enc } });
+  return bot;
+});
+handle('discord:disconnect', async (forget) => {
+  await discord.disconnect();
+  config.set({ discord: { botEnabled: false, ...(forget ? { botTokenEnc: null } : {}) } });
+  return discord.bot;
+});
+
+// ---------- playit.gg ----------
+const playit = new Playit({ dataDir: app.getPath('userData') });
+playit.on('status', (st) => send('playit:status', st));
+playit.on('log', (line) => server.info(`playit.gg: ${line.replace(/^\S+\s+\S+\s+/, '')}`));
+handle('playit:status', () => ({ ...playit.getStatus(), enabled: config.get().playit.enabled }));
+handle('playit:link', async () => {
+  await playit.ensureExe((p) => send('task:progress', p)).finally(() => send('task:progress', null));
+  await playit.link((url) => shell.openExternal(url));
+  config.set({ playit: { enabled: true } });
+  if (server.state !== 'stopped') await playit.start(serverPortNumber());
+  else await playit.ensureTunnel(serverPortNumber()).catch((e) => playit.setStatus({ error: e.message }));
+  return { ...playit.getStatus(), enabled: true };
+});
+handle('playit:cancelLink', () => playit.cancelLink());
+handle('playit:unlink', async () => {
+  config.set({ playit: { enabled: false } });
+  return { ...(await playit.unlink()), enabled: false };
+});
+handle('playit:enable', async (on) => {
+  config.set({ playit: { enabled: !!on } });
+  if (!on) await playit.stop();
+  else if (server.state !== 'stopped') await playit.start(serverPortNumber());
+  return { ...playit.getStatus(), enabled: !!on };
+});
+handle('playit:refresh', async () => {
+  await playit.ensureTunnel(serverPortNumber(), { waitMs: 0 });
+  return { ...playit.getStatus(), enabled: config.get().playit.enabled };
+});
+handle('playit:openDashboard', () => shell.openExternal('https://playit.gg/account/tunnels'));
+
+// ---------- scheduled restarts ----------
+let scheduleArmed = null; // { key, timers }
+let scheduledRestartInProgress = false;
+
+function disarmSchedule() {
+  if (scheduleArmed) scheduleArmed.timers.forEach(clearTimeout);
+  scheduleArmed = null;
+}
+
+function nextScheduledRestart() {
+  const s = config.get().schedule;
+  const [h, m] = String(s.time || '05:00').split(':').map(Number);
+  const now = new Date();
+  const t = new Date(now);
+  t.setHours(h || 0, m || 0, 0, 0);
+  if (t <= now) t.setDate(t.getDate() + 1);
+  return t;
+}
+
+function scheduleTick() {
+  const s = config.get().schedule;
+  if (!s.enabled || server.state !== 'running') {
+    if (scheduleArmed && (!s.enabled || server.state === 'stopped')) disarmSchedule();
+    return;
+  }
+  const target = nextScheduledRestart();
+  const ms = target - Date.now();
+  const key = target.toISOString();
+  if (ms > 10 * 60 * 1000 || scheduleArmed?.key === key) return;
+  disarmSchedule();
+  const timers = [];
+  const label = (sec) => (sec >= 60 ? `${sec / 60} minute${sec === 60 ? '' : 's'}` : `${sec} second${sec === 1 ? '' : 's'}`);
+  for (const sec of [600, 300, 120, 60, 30, 10, 5, 4, 3, 2, 1]) {
+    if (sec * 1000 > ms) continue;
+    timers.push(setTimeout(() => {
+      if (server.state === 'running') try { server.send(`say Server restarting in ${label(sec)}`, { silent: sec < 60 }); } catch { /* stopped */ }
+    }, ms - sec * 1000));
+  }
+  timers.push(setTimeout(() => runScheduledRestart().catch((e) => server.info(`Scheduled restart failed: ${e.message}`)), ms));
+  scheduleArmed = { key, timers };
+  server.info(`Scheduled restart at ${target.toTimeString().slice(0, 5)}. Players will get warnings.`);
+}
+
+async function runScheduledRestart() {
+  scheduleArmed = { key: scheduleArmed?.key, timers: [] };
+  if (server.state !== 'running') return;
+  scheduledRestartInProgress = true;
+  try {
+    discord.notify('restart');
+    server.info('Scheduled restart: stopping the server…');
+    await server.stop();
+    if (config.get().schedule.backup) {
+      await runBackup('auto').catch((e) => server.info(`Backup during the restart failed: ${e.message}`));
+    }
+    await startServerSafely();
+  } finally {
+    scheduledRestartInProgress = false;
+  }
+}
+setInterval(scheduleTick, 15000);
+handle('schedule:next', () => (config.get().schedule.enabled ? nextScheduledRestart().getTime() : null));
+
+// ---------- firewall ----------
+handle('firewall:status', () => firewall.status(config.get().javaPath, serverPortNumber()));
+handle('firewall:fix', () => firewall.fix(config.get().javaPath, serverPortNumber()));
+
+// ---------- mods & modpacks ----------
+function modCtx() {
+  const c = config.get();
+  if (!c.serverDir || !c.installed) throw new Error('Set up a server first');
+  return { serverDir: c.serverDir, type: c.installed.type, mcVersion: c.installed.mcVersion };
+}
+const modProgress = (p) => send('task:progress', p);
+handle('mods:list', async () => {
+  const c = modCtx();
+  if (!mods.supports(c.type)) return { supported: false, folder: null, items: [] };
+  return { supported: true, ...(await mods.listInstalled(c.serverDir, c.type)) };
+});
+handle('mods:search', (q) => {
+  const c = modCtx();
+  return mods.search({ ...q, type: q.kind === 'modpack' && !mods.supports(c.type) ? 'fabric' : c.type, mcVersion: q.kind === 'modpack' ? null : c.mcVersion });
+});
+handle('mods:install', (projectId) => withBusy('mod install', () =>
+  mods.install({ ...modCtx(), projectId, onProgress: modProgress, log: (l) => server.info(l) })));
+handle('mods:updates', () => {
+  const c = modCtx();
+  return mods.supports(c.type) ? mods.checkUpdates(c.serverDir, c.type, c.mcVersion) : [];
+});
+handle('mods:updateAll', () => withBusy('mod update', () =>
+  mods.updateAll({ ...modCtx(), onProgress: modProgress, log: (l) => server.info(l) })));
+handle('mods:toggle', ({ file, enabled }) => {
+  const c = modCtx();
+  mods.setEnabled(c.serverDir, c.type, file, enabled);
+});
+handle('mods:remove', (file) => {
+  const c = modCtx();
+  mods.remove(c.serverDir, c.type, file);
+});
+handle('mods:openFolder', () => {
+  const c = modCtx();
+  const dir = path.join(c.serverDir, mods.folderFor(c.type));
+  fs.mkdirSync(dir, { recursive: true });
+  return shell.openPath(dir);
+});
+
+// Modpacks: read first (so the user can see what will change), then install.
+const pendingPacks = new Map();
+handle('dialog:mrpack', async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Choose a Modrinth modpack', properties: ['openFile'], filters: [{ name: 'Modrinth modpack', extensions: ['mrpack'] }] });
+  return r.canceled ? null : r.filePaths[0];
+});
+handle('mods:readPack', ({ file, projectId }) => withBusy('modpack download', async () => {
+  const src = file || (await mods.downloadModpack(projectId, modProgress));
+  const pack = await mods.readPack(src);
+  const id = Math.random().toString(36).slice(2);
+  for (const [k, v] of pendingPacks) { fs.rmSync(v.tmp, { recursive: true, force: true }); pendingPacks.delete(k); }
+  pendingPacks.set(id, pack);
+  const i = config.get().installed;
+  const loaderOk = ['fabric', 'forge', 'neoforge'].includes(pack.info.loader);
+  return {
+    id,
+    info: pack.info,
+    supported: loaderOk,
+    matches: !!i && i.type === pack.info.loader && i.mcVersion === pack.info.mcVersion,
+    current: i ? { type: i.type, mcVersion: i.mcVersion } : null,
+  };
+}));
+handle('mods:installPack', ({ id, switchServer }) => withBusy('modpack install', async () => {
+  const pack = pendingPacks.get(id);
+  if (!pack) throw new Error('That modpack expired. Choose it again.');
+  if (server.state !== 'stopped') throw new Error('Stop the server before installing a modpack');
+  pendingPacks.delete(id);
+  const c = config.get();
+  const dir = requireDir();
+  const log = (l) => server.info(l);
+  if (switchServer) {
+    const { loader, mcVersion, loaderVersion } = pack.info;
+    let lv = loaderVersion;
+    if (loader === 'forge' && lv && !lv.startsWith(mcVersion + '-')) lv = `${mcVersion}-${lv}`;
+    log(`Switching the server to ${loader} ${mcVersion} for this modpack…`);
+    // Different Minecraft versions need different Java; fetch the right one if needed.
+    let javaPath = c.javaPath;
+    const req = await versions.requiredJava(mcVersion);
+    const cur = javaPath ? await java.probe(javaPath) : null;
+    const fits = cur && (cur.major === req || (req >= 16 && cur.major > req));
+    if (!fits) {
+      const found = java.pick(await java.detect(javaRoot), req);
+      javaPath = found ? found.path : (await java.installTemurin(req, javaRoot, modProgress)).path;
+      log(`Using Java ${req} for Minecraft ${mcVersion}.`);
+    }
+    const result = await installer.install({ type: loader, mcVersion, loaderVersion: lv, dir, javaPath }, log, modProgress);
+    config.set({ installed: result, javaPath });
+  }
+  const r = await mods.installPack({ serverDir: dir, pack, onProgress: modProgress, log });
+  return { ...r, name: pack.info.name, config: redact(config.get()) };
+}));

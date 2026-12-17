@@ -31,13 +31,19 @@ jobs:
         run: |
           VERSION="$(node -p "require('./package.json').version")"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          # A release only counts if it has latest.yml (what the app's updater reads).
+          # A half-finished release (e.g. a failed upload) is removed so it can be rebuilt.
           if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-            echo "v$VERSION is already released, nothing to do."
-          else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
-            echo "Releasing v$VERSION"
+            if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -qx latest.yml; then
+              echo "exists=true" >> "$GITHUB_OUTPUT"
+              echo "v$VERSION is already released, nothing to do."
+              exit 0
+            fi
+            echo "v$VERSION exists but has no latest.yml; deleting it to rebuild."
+            gh release delete "v$VERSION" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
           fi
+          echo "exists=false" >> "$GITHUB_OUTPUT"
+          echo "Releasing v$VERSION"
 
   windows:
     needs: check

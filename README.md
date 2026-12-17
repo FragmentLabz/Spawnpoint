@@ -41,15 +41,13 @@ npx electron-builder --win --x64 --dir      # build dist/win-unpacked
 
 ### Releasing a new version
 
-Releases are built on GitHub's Windows machines by `.github/workflows/release.yml`:
+Releases are built on GitHub's Windows machines by `.github/workflows/release.yml`. Bump `version` in `package.json` and push to `main`:
 
 ```
-# bump "version" in package.json, then
 git commit -am "Release 1.2.1"
-git tag v1.2.1
-git push origin main v1.2.1
+git push
 ```
 
-The workflow builds `Spawnpoint-Setup-1.2.1.exe` and publishes it with `latest.yml`, and everyone's copy of Spawnpoint picks it up.
+If there's no release for that version yet, the workflow builds `Spawnpoint-Setup-1.2.1.exe` and publishes it with `latest.yml`, and everyone's copy of Spawnpoint picks it up.
 
 Project layout: `main.js` (Electron main process and IPC), `preload.js`, `lib/` (server process, installers, Java, properties, players, backups), `renderer/` (the UI: plain HTML, CSS and JS).

@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy"
+    content="default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'none'" />
+  <title>Spawnpoint</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand drag">
+        <img src="logo.svg" alt="" class="brand-logo" />
+        <span>Spawnpoint</span>
+      </div>
+      <nav id="nav"></nav>
+      <div class="side-bottom">
+        <div id="updateBox" class="update-box hidden"></div>
+        <div id="taskbox" class="taskbox hidden">
+          <div class="taskbox-text" id="taskText">Working…</div>
+          <div class="bar"><div id="taskBar"></div></div>
+        </div>
+        <div id="serverCard" class="server-card"></div>
+      </div>
+    </aside>
+    <section class="main">
+      <header class="topbar drag">
+        <h1 id="pageTitle">Dashboard</h1>
+        <div id="pageActions" class="no-drag page-actions"></div>
+      </header>
+      <div id="view" class="view"></div>
+    </section>
+  </div>
+  <div id="wizard" class="wizard hidden"></div>
+  <div id="modalRoot"></div>
+  <div id="toasts" class="toasts"></div>
+  <script src="app.js"></script>
+</body>
+</html>

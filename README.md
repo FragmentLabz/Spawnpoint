@@ -24,6 +24,7 @@ Spawnpoint updates itself. It checks this repo's releases when it starts and eve
 - **Performance:** live CPU, memory, TPS (server lag) and player charts for the last 15 minutes or hour.
 - **Settings:** a friendly editor for `server.properties`, plus RAM, Java, JVM flags (Aikar's) and auto-restart on crash.
 - **Backups:** one-click or scheduled zip backups of the world, safe while people are playing. Restore makes a backup of the current world first.
+- **Reset:** in **Settings → Launcher**, **Reset world** backs up the world and deletes it so the next start makes a fresh one (mods and settings stay). **Reset server** backs up the world, moves every server file into an `old-servers` folder and opens setup so you can start from scratch, optionally keeping `server.properties`, the whitelist, ops and bans.
 - **Background mode:** closing the window keeps everything running in the system tray. Optionally start with Windows and start the server automatically, so it comes back after a PC restart.
 - **Daily restart:** restart at a set time with chat warnings (10, 5, 2, 1 minutes, then a countdown), plus a backup while it's down.
 - **Discord:** post "server online", crashes and joins to a channel with a webhook, and/or add a bot with `/status`, `/players`, `/start` for everyone and `/stop`, `/restart`, `/whitelist` for admins.
@@ -36,6 +37,7 @@ Spawnpoint updates itself. It checks this repo's releases when it starts and eve
 
 - Server files: `C:\Users\<you>\Spawnpoint\server` by default (you can choose another folder).
 - Backups: the `backups` folder inside the server folder (changeable on the Backups page).
+- Old files from **Reset server**: `C:\Users\<you>\Spawnpoint\old-servers\<folder>-<date>` (next to the server folder). Delete them once you're sure you don't need them.
 - App settings, downloaded Java and the playit.gg program: `%APPDATA%\Spawnpoint`.
 - playit.gg's key: `%LOCALAPPDATA%\playit_gg\playit.toml` (shared with the official playit program).
 
@@ -58,4 +60,4 @@ git push
 
 If there's no release for that version yet, the workflow builds `Spawnpoint-Setup-1.2.1.exe` and publishes it with `latest.yml`, and everyone's copy of Spawnpoint picks it up.
 
-Project layout: `main.js` (Electron main process, tray and IPC), `preload.js`, `lib/` (server process, installers, Java, properties, players, backups, UPnP, playit.gg, Discord, Modrinth mods, firewall, performance), `renderer/` (the UI: plain HTML, CSS and JS).
+Project layout: `main.js` (Electron main process, tray and IPC), `preload.js`, `lib/` (server process, installers, Java, properties, players, backups, reset, UPnP, playit.gg, Discord, Modrinth mods, firewall, performance), `renderer/` (the UI: plain HTML, CSS and JS).

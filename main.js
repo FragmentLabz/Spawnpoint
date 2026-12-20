@@ -14,6 +14,7 @@ const installer = require('./lib/installer');
 const props = require('./lib/properties');
 const players = require('./lib/players');
 const backups = require('./lib/backups');
+const reset = require('./lib/reset');
 const { PortForwarder, isPrivateIp } = require('./lib/upnp');
 const { lanAddresses } = require('./lib/netinfo');
 const { getText, UA } = require('./lib/http');
@@ -472,6 +473,31 @@ handle('backups:openFolder', () => {
   fs.mkdirSync(backupDir(), { recursive: true });
   return shell.openPath(backupDir());
 });
+
+// ---------- reset ----------
+
+const resetProgress = (got, total) => send('task:progress', { text: 'Backing up world before the reset', got, total });
+
+// Fresh world, same server: back up the world, delete it, and the next start makes a new one.
+handle('reset:world', ({ clearSeed = false } = {}) =>
+  withBusy('reset', async () => {
+    const r = await reset.resetWorld({ serverDir: requireDir(), backupDir: backupDir(), server, clearSeed, log: (t) => server.info(t), onProgress: resetProgress });
+    if (r.backup) config.set({ lastBackupAt: Date.now() });
+    send('backups:changed');
+    return r;
+  }));
+
+// Start over: back up the world, move every server file aside, and hand back to the setup wizard.
+handle('reset:all', ({ keepSettings = true } = {}) =>
+  withBusy('reset', async () => {
+    const r = await reset.resetAll({ serverDir: requireDir(), backupDir: backupDir(), server, keepSettings, log: (t) => server.info(t), onProgress: resetProgress });
+    // Same folder, nothing installed: the setup wizard installs into it next.
+    config.set({ installed: null, ...(r.backup ? { lastBackupAt: Date.now() } : {}) });
+    send('backups:changed');
+    return { ...r, config: redact(config.get()) };
+  }));
+
+handle('reset:oldServersDir', () => path.dirname(reset.oldServerDir(requireDir())));
 
 // Automatic backups: only while the server is running (nothing changes when it's off).
 setInterval(() => {

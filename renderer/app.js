@@ -885,6 +885,17 @@ async function renderLauncherTab(body) {
       </div>
       <div class="hint" style="margin-top:10px">Changing version keeps your world, settings and player lists. Back up first if you're jumping a big version, since worlds can't be downgraded.</div>
     </div>
+
+    <div class="section-title">Reset</div>
+    <div class="reset-list">
+      <div class="reset-row"><div class="grow"><div class="t">New world</div>
+        <div class="d">Deletes the world so the next start makes a fresh one. Mods, settings and player lists stay.</div></div>
+        <button class="btn danger" id="resetWorld">${icon('restart')} Reset world</button></div>
+      <div class="reset-row"><div class="grow"><div class="t">Start over</div>
+        <div class="d">Clears out the whole server folder and opens setup, so you can pick a server type and version from scratch. Good for a folder that's got messy.</div></div>
+        <button class="btn danger" id="resetAll">${icon('trash')} Reset server</button></div>
+    </div>
+    <div class="hint" style="margin-top:8px">Both back up the world first (it shows up on the Backups page as <b>Before reset</b>). Start over moves the old files into an <span class="mono">old-servers</span> folder instead of deleting them.</div>
     <div class="save-bar"><span class="muted small">Memory, Java and argument changes apply the next time the server starts.</span>
       <div style="margin-left:auto"><button class="btn primary" id="launcherSave">${icon('check')} Save</button></div></div>`;
 
@@ -900,6 +911,8 @@ async function renderLauncherTab(body) {
   $('#reinstall').onclick = () => openWizard('new', true);
   $('#importOther').onclick = () => openWizard('import', true);
   $('#openDir').onclick = () => attempt(() => call('shell:open', ''));
+  $('#resetWorld').onclick = (e) => resetWorldFlow(e.currentTarget);
+  $('#resetAll').onclick = (e) => resetServerFlow(e.currentTarget);
   wireUpdateButtons(body);
   $('#launcherSave').onclick = async (e) => {
     const r = await attempt(() => call('config:set', {
@@ -943,6 +956,51 @@ async function renderLauncherTab(body) {
   draw();
 }
 
+// ---------------------------------------------------------------- reset
+async function resetWorldFlow(btn) {
+  if (!isStopped()) return toast('Stop the server before resetting it', 'err');
+  const p = await attempt(() => call('props:get'));
+  if (!p) return;
+  const level = p.values['level-name'] || 'world';
+  const seed = (p.values['level-seed'] || '').trim();
+  const r = await confirmBox({
+    title: 'Reset the world?',
+    body: `The world <b class="mono">${esc(level)}</b> will be deleted, and the next start makes a brand new one. Spawnpoint backs it up first, so you can restore it from the Backups page. Mods, settings and player lists stay as they are.`,
+    ok: 'Reset world', danger: true,
+    checkbox: seed ? `Also clear the world seed (<span class="mono">${esc(seed)}</span>) so the new world is different` : null,
+    checked: true,
+  });
+  if (!(seed ? r.ok : r)) return;
+  const res = await attempt(() => call('reset:world', { clearSeed: !!(seed && r.checked) }), btn);
+  if (!res) return;
+  S.config = await call('config:get');
+  S.props = null;
+  await refreshProps();
+  toast(res.backup ? `World reset. The old one is saved on the Backups page (${fmtBytes(res.backup.size)}).` : 'World reset. A new one is made when the server starts.', 'ok', 6500);
+  renderPage();
+}
+
+async function resetServerFlow(btn) {
+  if (!isStopped()) return toast('Stop the server before resetting it', 'err');
+  const oldDir = await attempt(() => call('reset:oldServersDir'));
+  if (!oldDir) return;
+  const r = await confirmBox({
+    title: 'Reset the whole server?',
+    body: `Every file in <span class="mono">${esc(S.config.serverDir)}</span> (the server, mods, configs and world) is moved to <span class="mono">${esc(oldDir)}</span>, and setup opens so you can install a server from scratch. The world is also backed up to the Backups page first.`,
+    ok: 'Reset server', danger: true,
+    checkbox: 'Keep server settings, the whitelist, operators and bans',
+    checked: true,
+  });
+  if (!r.ok) return;
+  const res = await attempt(() => call('reset:all', { keepSettings: r.checked }), btn);
+  if (!res) return;
+  S.config = res.config;
+  S.props = null;
+  await refreshProps();
+  toast(res.movedTo ? `Server reset. The old files are in ${res.movedTo}` : 'Server reset.', 'ok', 8000);
+  openWizard('new');
+}
+
 // ---------------------------------------------------------------- backups
 async function doBackup(btn) {
   const r = await attempt(() => call('backups:create'), btn);
@@ -975,7 +1033,7 @@ async function renderBackups(view) {
     <div class="card" style="padding:8px 8px 4px">
       ${data.items.length ? `<table class="table"><thead><tr><th>Backup</th><th>Type</th><th>Size</th><th></th></tr></thead><tbody>
         ${data.items.map((x) => `<tr><td><div style="font-weight:560">${fmtDate(x.mtime)}</div><div class="mono small faint">${esc(x.name)}</div></td>
-          <td><span class="tag ${x.kind}">${x.kind === 'pre-restore' ? 'Before restore' : x.kind === 'auto' ? 'Automatic' : 'Manual'}</span></td>
+          <td><span class="tag ${x.kind}">${x.kind === 'pre-restore' ? 'Before restore' : x.kind === 'pre-reset' ? 'Before reset' : x.kind === 'auto' ? 'Automatic' : 'Manual'}</span></td>
           <td class="muted">${fmtBytes(x.size)}</td>
           <td class="actions"><button class="btn sm" data-restore="${esc(x.name)}">${icon('undo')} Restore</button>
             <button class="btn sm ghost icon" data-del="${esc(x.name)}" title="Delete">${icon('trash')}</button></td></tr>`).join('')}

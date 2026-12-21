@@ -25,6 +25,7 @@ const serverpack = require('./lib/serverpack');
 const { PerfMonitor } = require('./lib/perf');
 const { Playit } = require('./lib/playit');
 const { DiscordLink } = require('./lib/discord');
+const { RemoteServer, isRemoteCall, remoteContext, hashPassword, remoteUrls } = require('./lib/remote');
 
 if (!app.requestSingleInstanceLock()) app.quit();
 
@@ -36,9 +37,12 @@ let tray = null;
 let quitting = false;
 const startHidden = process.argv.includes('--hidden'); // launched by "Start with Windows"
 let busy = null; // name of a long task in progress (install / backup / restore)
+let remote = null; // remote-control web server (lib/remote.js), set up further down
 
+/** Push an update to the app window and to any browser using remote control. */
 function send(channel, payload) {
   if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
+  remote?.broadcast(channel, payload);
 }
 
 server.on('line', (l) => send('server:line', l));
@@ -151,7 +155,7 @@ async function shutdown() {
   send('app:quitting');
   if (server.state !== 'stopped' || server.restartTimer) await server.stop();
   await Promise.race([
-    Promise.all([forwarder.close(), playit.stop(), discord.disconnect()]),
+    Promise.all([forwarder.close(), playit.stop(), discord.disconnect(), remote.stop()]),
     new Promise((r) => setTimeout(r, 6000)),
   ]);
 }
@@ -220,6 +224,7 @@ app.whenReady().then(() => {
   applyLoginItem();
   setupUpdates();
   startDiscordBot();
+  remote.apply().catch((e) => console.error('Remote access:', e.message));
   const c = config.get();
   if (c.background.autoStartServer && c.installed && c.eulaAccepted) {
     setTimeout(() => startServerSafely().catch((e) => server.info(`Auto-start failed: ${e.message}`)), 2500);
@@ -238,7 +243,9 @@ app.on('before-quit', (e) => {
 
 // ---------- helpers ----------
 
+const handlers = new Map(); // channel -> fn, shared by the app window (IPC) and remote control (HTTP)
 function handle(channel, fn) {
+  handlers.set(channel, fn);
   ipcMain.handle(channel, async (_e, ...args) => {
     try {
       return { ok: true, data: await fn(...args) };
@@ -289,10 +296,15 @@ handle('app:info', async () => ({
 function redact(c) {
   const out = { ...c, discord: { ...c.discord, hasBotToken: !!c.discord.botTokenEnc } };
   delete out.discord.botTokenEnc;
+  out.remote = { enabled: !!c.remote.enabled, port: c.remote.port, hasPassword: !!c.remote.password };
   return out;
 }
 handle('config:get', () => redact(config.get()));
-handle('config:set', (patch) => {
+handle('config:set', (patch = {}) => {
+  // Remote-access settings and the bot token only change through their own actions below.
+  patch = { ...patch };
+  delete patch.remote;
+  if (patch.discord) { patch.discord = { ...patch.discord }; delete patch.discord.botTokenEnc; }
   const before = config.get();
   const after = config.set(patch);
   if (server.cfg && before !== after) server.cfg = { ...server.cfg, autoRestart: after.autoRestart };
@@ -370,7 +382,7 @@ handle('shell:open', (rel = '') => {
   return shell.openPath(target);
 });
 handle('shell:openPath', (p) => shell.openPath(p));
-handle('shell:external', (url) => /^https?:\/\//.test(url) && shell.openExternal(url));
+handle('shell:external', (url) => !isRemoteCall() && /^https?:\/\//.test(url) && shell.openExternal(url));
 
 // ---------- versions / java / install ----------
 
@@ -672,7 +684,8 @@ playit.on('log', (line) => server.info(`playit.gg: ${line.replace(/^\S+\s+\S+\s+
 handle('playit:status', () => ({ ...playit.getStatus(), enabled: config.get().playit.enabled }));
 handle('playit:link', async () => {
   await playit.ensureExe((p) => send('task:progress', p)).finally(() => send('task:progress', null));
-  await playit.link((url) => shell.openExternal(url));
+  // From a browser, the dashboard shows an "Open playit.gg" button on that computer instead.
+  await playit.link((url) => { if (!isRemoteCall()) shell.openExternal(url); });
   config.set({ playit: { enabled: true } });
   if (server.state !== 'stopped') await playit.start(serverPortNumber());
   else await playit.ensureTunnel(serverPortNumber()).catch((e) => playit.setStatus({ error: e.message }));
@@ -823,7 +836,13 @@ handle('dialog:mrpack', async () => {
   return r.canceled ? null : r.filePaths[0];
 });
 handle('mods:readPack', ({ file, projectId }) => withBusy('modpack download', async () => {
-  const src = file || (await mods.downloadModpack(projectId, modProgress));
+  try {
+    return await readPackFile(file || (await mods.downloadModpack(projectId, modProgress)));
+  } finally {
+    if (file && remote.isUpload(file)) fs.rmSync(file, { force: true }); // sent from another computer
+  }
+}));
+async function readPackFile(src) {
   if (/\.zip$/i.test(src)) return readServerPackFor(src);
   const pack = await mods.readPack(src);
   const id = Math.random().toString(36).slice(2);
@@ -838,7 +857,7 @@ handle('mods:readPack', ({ file, projectId }) => withBusy('modpack download', as
     matches: !!i && i.type === pack.info.loader && i.mcVersion === pack.info.mcVersion,
     current: i ? { type: i.type, mcVersion: i.mcVersion } : null,
   };
-}));
+}
 async function readServerPackFor(src) {
   modProgress({ text: 'Opening the server pack…' });
   const pack = await serverpack.readServerPack(src);
@@ -886,3 +905,78 @@ handle('mods:installPack', ({ id, switchServer, replaceMods = true }) => withBus
   const r = await mods.installPack({ serverDir: dir, pack, onProgress: modProgress, log });
   return { ...r, name: pack.info.name, config: redact(config.get()) };
 }));
+
+
+// =====================================================================================
+// 1.6: remote control from another computer's browser (lib/remote.js)
+// =====================================================================================
+
+// Things that only make sense sitting at the PC. The browser UI hides their buttons; this is the backstop.
+const REMOTE_BLOCKED = new Map([
+  ['dialog:folder', 'Choosing a folder only works on the PC. Type the full path instead.'],
+  ['dialog:java', 'Browsing for java.exe only works on the PC. Pick a Java from the list, or download one.'],
+  ['shell:open', 'Opening folders only works on the PC.'],
+  ['shell:openPath', 'Opening folders only works on the PC.'],
+  ['backups:openFolder', 'Opening folders only works on the PC.'],
+  ['mods:openFolder', 'Opening folders only works on the PC.'],
+  ['firewall:fix', "Fixing the firewall needs someone at the PC to click Yes on Windows' permission prompt."],
+]);
+
+remote = new RemoteServer({
+  rendererDir: path.join(__dirname, 'renderer'),
+  iconFile: path.join(__dirname, 'build', 'icon.png'),
+  handlers,
+  blocked: REMOTE_BLOCKED,
+  getSettings: () => config.get().remote,
+  saveSessions: (sessions) => config.set({ remote: { sessions } }),
+  uploadDir: path.join(app.getPath('userData'), 'remote-uploads'),
+  appInfo: () => ({ name: os.hostname(), version: app.getVersion() }),
+});
+remote.on('status', () => send('remote:status', remote.status()));
+
+async function remoteStatus() {
+  const c = config.get().remote;
+  const st = remote.status();
+  return {
+    enabled: !!c.enabled,
+    port: c.port,
+    hasPassword: !!c.password,
+    running: st.running,
+    error: c.enabled ? st.error : null,
+    connected: st.connected,
+    urls: st.running ? remoteUrls(st.port, await localIPs()) : [],
+    sessions: remote.listSessions(remoteContext.getStore()?.sessionId),
+    pcName: os.hostname(),
+    startWithWindows: !!config.get().background.startWithWindows,
+  };
+}
+
+handle('remote:status', () => remoteStatus());
+handle('remote:setPassword', async (password) => {
+  config.set({ remote: { password: await hashPassword(password) } });
+  remote.revoke('all'); // a new password signs every browser out
+  await remote.apply();
+  return remoteStatus();
+});
+handle('remote:configure', async ({ enabled, port } = {}) => {
+  const patch = {};
+  if (port !== undefined) {
+    port = Number(port);
+    if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Pick a port between 1024 and 65535');
+    if (port === serverPortNumber()) throw new Error("That's the Minecraft server's port. Pick a different one.");
+    patch.port = port;
+  }
+  if (enabled !== undefined) {
+    if (enabled && !config.get().remote.password) throw new Error('Set a password first');
+    patch.enabled = !!enabled;
+  }
+  config.set({ remote: patch });
+  await remote.apply();
+  return remoteStatus();
+});
+handle('remote:signOut', (id) => {
+  remote.revoke(id === 'all' ? 'all' : String(id));
+  return remoteStatus();
+});
+handle('remote:firewall', () => firewall.remoteStatus(process.execPath, config.get().remote.port));
+handle('remote:firewallFix', () => firewall.remoteFix(process.execPath, config.get().remote.port));

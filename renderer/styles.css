@@ -360,3 +360,31 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 18px;
 
 .cf-card { display: flex; align-items: center; gap: 16px; padding: 16px 18px; margin-bottom: 4px; }
 .cf-logo { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; font-weight: 800; font-size: 14px; color: #fff; background: linear-gradient(135deg, #f16436, #d1452a); flex-shrink: 0; }
+
+/* ---------- remote control (the UI opened in a browser on another computer) ---------- */
+.remote .topbar { padding-right: 28px; }
+.remote .pc-only { display: none !important; }
+.remote-login { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; background: radial-gradient(1200px 600px at 50% -10%, rgba(52,211,153,.10), transparent 60%), var(--bg); }
+.rl-card { width: 360px; max-width: calc(100vw - 40px); background: var(--panel); border: 1px solid var(--border-2); border-radius: 18px; padding: 30px 28px 24px; box-shadow: 0 30px 80px rgba(0,0,0,.45); display: flex; flex-direction: column; gap: 12px; text-align: center; animation: pop .16s ease-out; }
+.rl-logo { width: 54px; height: 54px; margin: 0 auto 2px; }
+.rl-card h1 { margin: 0; font-size: 21px; font-weight: 650; }
+.rl-sub { margin: 0 0 8px; color: var(--muted); font-size: 13px; }
+.rl-sub b { color: var(--text); font-weight: 600; }
+.rl-card .input { height: 40px; text-align: center; font-size: 15px; }
+.rl-card .btn { height: 40px; font-size: 14px; }
+.rl-err { min-height: 18px; color: var(--danger); font-size: 12.5px; }
+.rl-hint { margin: 6px 0 0; color: var(--faint); font-size: 12px; line-height: 1.5; }
+.remote-badge { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); padding: 8px 10px; border-radius: 10px; background: var(--bg); border: 1px solid var(--border); }
+.remote-badge b { color: var(--text); font-weight: 600; }
+.rb-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); flex-shrink: 0; }
+.rb-out { border: 0; background: none; color: var(--faint); cursor: pointer; font-size: 11.5px; padding: 0; }
+.rb-out:hover { color: var(--text); text-decoration: underline; }
+.remote-down { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 150; display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-radius: 11px; background: #2a2412; border: 1px solid rgba(251,191,36,.35); color: #fde68a; font-size: 13px; box-shadow: 0 12px 30px rgba(0,0,0,.4); max-width: calc(100vw - 40px); }
+.ra-url { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; background: var(--bg); border: 1px solid var(--border); }
+.ra-url + .ra-url { margin-top: 8px; }
+.ra-url .u { font-family: var(--mono); font-size: 13px; user-select: text; }
+.ra-tag { font-size: 11px; padding: 2px 8px; border-radius: 10px; background: var(--panel-2); color: var(--muted); white-space: nowrap; }
+.ra-tag.lan { background: var(--accent-soft); color: var(--accent); }
+.ra-tag.tailscale { background: rgba(96,165,250,.12); color: var(--info); }
+.ra-steps { margin: 0; padding-left: 20px; color: var(--muted); font-size: 13px; line-height: 1.7; }
+.ra-steps b { color: var(--text); font-weight: 600; }

@@ -66,6 +66,8 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const call = (...a) => window.sp.call(...a);
+// True when this UI is open in a web browser on another computer (remote control), not the app window.
+const REMOTE = !!window.sp?.remote;
 
 function fmtBytes(n) {
   if (!n && n !== 0) return '';
@@ -143,10 +145,21 @@ function confirmBox({ title, body, ok = 'Confirm', danger = false, cancel = 'Can
   });
 }
 
-async function copy(text) {
+async function copy(text, done = `Copied ${text}`) {
   try {
-    await navigator.clipboard.writeText(text);
-    toast(`Copied ${text}`, 'ok', 2000);
+    if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(text);
+    else {
+      // Browsers only offer the clipboard API on https; a remote page on http://192.168… uses the old way.
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.cssText = 'position:fixed;opacity:0;top:0;left:0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      if (!ok) throw new Error('copy');
+    }
+    toast(done, 'ok', 2000);
   } catch {
     toast('Copy failed', 'err');
   }
@@ -169,7 +182,8 @@ function javaFits(rt, req) {
 
 // ---------------------------------------------------------------- state
 const S = {
-  page: 'dashboard',
+  // In a browser, a reconnect reloads the page; come back to the same page.
+  page: (REMOTE && (() => { try { return sessionStorage.getItem('sp.page'); } catch { return null; } })()) || 'dashboard',
   info: null,
   config: null,
   status: { state: 'stopped', players: [] },
@@ -313,13 +327,15 @@ function renderTask() {
 
 function go(page) {
   S.page = page;
+  if (REMOTE) try { sessionStorage.setItem('sp.page', page); } catch { /* private mode */ }
   renderNav();
   renderPage();
 }
 
 function renderPage() {
   const view = $('#view');
-  const page = PAGES.find((p) => p.id === S.page);
+  const page = PAGES.find((p) => p.id === S.page) || PAGES[0];
+  S.page = page.id;
   $('#pageTitle').textContent = page.id === 'mods' && installed()?.type === 'paper' ? 'Plugins' : page.label;
   $('#pageActions').innerHTML = '';
   view.className = 'view';
@@ -418,7 +434,7 @@ function renderDashboard(view) {
       <div class="row" style="margin-top:16px"><button class="btn sm" id="dashBackup">${icon('archive')} Back up now</button></div>
     </div>
 
-    <div class="card span-8">
+    <div class="card span-8 pc-only">
       <div class="card-h"><h3>Folders</h3></div>
       <div class="folders">
         <button class="folder-btn" data-open="">${icon('folder')} Server</button>
@@ -628,7 +644,7 @@ function renderConsole(view) {
     S.filter = e.target.value.trim().toLowerCase();
     [...logEl.children].forEach((d, idx) => { d.style.display = !S.filter || LOG[idx]?.text.toLowerCase().includes(S.filter) ? '' : 'none'; });
   };
-  $('#copyLog').onclick = () => navigator.clipboard.writeText(LOG.map((l) => l.text).join('\n')).then(() => toast('Log copied', 'ok', 2000));
+  $('#copyLog').onclick = () => copy(LOG.map((l) => l.text).join('\n'), 'Log copied');
   $('#clearLog').onclick = () => { LOG.length = 0; logEl.innerHTML = ''; call('server:clearLog'); };
   const input = $('#cmd');
   const sendIt = async () => {
@@ -767,12 +783,14 @@ async function renderSettings(view) {
       <button class="tab ${S.settingsTab === 'launcher' ? 'active' : ''}" data-tab="launcher">Launcher</button>
       <button class="tab ${S.settingsTab === 'background' ? 'active' : ''}" data-tab="background">Background & restarts</button>
       <button class="tab ${S.settingsTab === 'discord' ? 'active' : ''}" data-tab="discord">Discord</button>
+      <button class="tab ${S.settingsTab === 'remote' ? 'active' : ''}" data-tab="remote">Remote access</button>
     </div><div id="settingsBody"></div>`;
   $$('[data-tab]', view).forEach((b) => (b.onclick = () => { S.settingsTab = b.dataset.tab; renderSettings(view); }));
   const body = $('#settingsBody');
   if (S.settingsTab === 'server') renderPropsTab(body);
   else if (S.settingsTab === 'background') renderBackgroundTab(body);
   else if (S.settingsTab === 'discord') renderDiscordTab(body);
+  else if (S.settingsTab === 'remote') renderRemoteTab(body);
   else renderLauncherTab(body);
 }
 
@@ -881,7 +899,7 @@ async function renderLauncherTab(body) {
       <div class="row" style="margin-top:14px;flex-wrap:wrap">
         <button class="btn" id="reinstall">${icon('download')} Change version or type</button>
         <button class="btn" id="importOther">${icon('import')} Use a different folder</button>
-        <button class="btn ghost" id="openDir">${icon('folder')} Open folder</button>
+        <button class="btn ghost pc-only" id="openDir">${icon('folder')} Open folder</button>
       </div>
       <div class="hint" style="margin-top:10px">Changing version keeps your world, settings and player lists. Back up first if you're jumping a big version, since worlds can't be downgraded.</div>
     </div>
@@ -941,7 +959,7 @@ async function renderLauncherTab(body) {
       </div>
       <div class="row" style="margin-top:12px">
         ${req && !fitsAny ? `<button class="btn primary" id="dlJava">${icon('download')} Download Java ${req}</button>` : req ? `<button class="btn" id="dlJava">${icon('download')} Download Java ${req}</button>` : ''}
-        <button class="btn ghost" id="browseJava">${icon('folder')} Browse for java.exe</button></div>`;
+        <button class="btn ghost pc-only" id="browseJava">${icon('folder')} Browse for java.exe</button></div>`;
     $$('[data-java]', box).forEach((el) => (el.onclick = () => { javaPath = el.dataset.java; draw(); }));
     $('#browseJava').onclick = async () => {
       const j = await attempt(() => call('dialog:java'));
@@ -1013,7 +1031,7 @@ async function doBackup(btn) {
 
 async function renderBackups(view) {
   if (!installed()) return renderNeedsSetup(view);
-  $('#pageActions').innerHTML = `<button class="btn" id="openBk">${icon('folder')} Open folder</button><button class="btn primary" id="newBk">${icon('plus')} Back up now</button>`;
+  $('#pageActions').innerHTML = `<button class="btn pc-only" id="openBk">${icon('folder')} Open folder</button><button class="btn primary" id="newBk">${icon('plus')} Back up now</button>`;
   $('#openBk').onclick = () => attempt(() => call('backups:openFolder'));
   $('#newBk').onclick = (e) => doBackup(e.currentTarget);
   const data = await attempt(() => call('backups:list'));
@@ -1026,7 +1044,7 @@ async function renderBackups(view) {
           <div><div style="font-weight:600">Automatic backups</div><div class="hint">Only while the server is running</div></div></label>
         <div class="field" style="width:150px"><label>Every</label><select class="input" id="bkEvery">${[1, 2, 3, 6, 12, 24].map((h) => `<option value="${h}" ${b.intervalHours === h ? 'selected' : ''}>${h} hour${h > 1 ? 's' : ''}</option>`).join('')}</select></div>
         <div class="field" style="width:150px"><label>Keep newest</label><input class="input" type="number" id="bkKeep" min="1" max="200" value="${b.keep}"/></div>
-        <div class="field grow"><label>Backup folder</label><div class="row"><input class="input mono" readonly value="${esc(data.dir)}"/><button class="btn" id="bkDir">Change</button></div></div>
+        <div class="field grow"><label>Backup folder</label><div class="row"><input class="input mono" id="bkDirIn" ${REMOTE ? 'spellcheck="false"' : 'readonly'} value="${esc(data.dir)}"/><button class="btn" id="bkDir">${REMOTE ? 'Save' : 'Change'}</button></div></div>
       </div>
       <div class="hint" style="margin-top:10px">Backups zip your world (overworld, Nether and End). They're safe to take while people are playing. The server pauses saving for a moment.</div>
     </div>
@@ -1047,7 +1065,7 @@ async function renderBackups(view) {
   $('#bkEvery').onchange = (e) => save({ intervalHours: +e.target.value });
   $('#bkKeep').onchange = (e) => save({ keep: Math.max(1, +e.target.value || 10) });
   $('#bkDir').onclick = async () => {
-    const d = await attempt(() => call('dialog:folder', { title: 'Choose where backups go', defaultPath: data.dir }));
+    const d = REMOTE ? $('#bkDirIn').value.trim() : await attempt(() => call('dialog:folder', { title: 'Choose where backups go', defaultPath: data.dir }));
     if (d) { await save({ dir: d }); renderBackups(view); }
   };
   $$('[data-restore]', view).forEach((btn) => (btn.onclick = async () => {
@@ -1251,7 +1269,7 @@ function wizSetup(inner) {
     <p class="wiz-p">${W.mode === 'new' ? 'Pick a folder for the server, and the Java it runs on. Spawnpoint can download the right Java for you.' : 'Choose the Java this server runs on and how much memory it can use.'}</p>
     ${W.mode === 'new' ? `
     <div class="section-title">Server folder</div>
-    <div class="row"><input class="input mono" id="dirIn" value="${esc(W.dir)}" spellcheck="false"/><button class="btn" id="dirBrowse">${icon('folder')} Browse</button></div>
+    <div class="row"><input class="input mono" id="dirIn" value="${esc(W.dir)}" spellcheck="false"/><button class="btn pc-only" id="dirBrowse">${icon('folder')} Browse</button></div>
     <div class="hint" style="margin-top:6px" id="dirNote">${W.cancellable && W.dir === S.config.serverDir ? 'Installing into your current server folder. Your world and settings are kept.' : 'A new empty folder is best. An existing world in it is kept.'}</div>` : ''}
     <div class="section-title">Java ${req ? `<span style="text-transform:none;letter-spacing:0;font-weight:500;color:var(--muted)">· needs Java ${req}${req >= 16 ? ' or newer' : ''}</span>` : ''}</div>
     ${W.runtimes === undefined || W.runtimes === null ? `<div class="card"><span class="spinner"></span> <span class="muted">Looking for Java on this PC…</span></div>` : `
@@ -1264,7 +1282,7 @@ function wizSetup(inner) {
       ${req && !fitsAny && rts.length ? `<div class="banner warn" style="margin-top:10px">${icon('alert')}<div>None of the Java versions on this PC can run this server. Download Java ${req} below.</div></div>` : ''}
       <div class="row" style="margin-top:12px">
         ${req ? `<button class="btn ${fitsAny ? '' : 'primary'}" id="dlJava">${icon('download')} Download Java ${req}</button>` : ''}
-        <button class="btn ghost" id="browseJava">${icon('folder')} Browse for java.exe</button>
+        <button class="btn ghost pc-only" id="browseJava">${icon('folder')} Browse for java.exe</button>
         <button class="btn ghost" id="rescan">${icon('restart')} Scan again</button>
       </div>
       <div class="hint" style="margin-top:6px">${req ? `Downloads are Eclipse Temurin (free, open-source Java), kept inside Spawnpoint so nothing else on your PC changes.` : ''}</div>`}
@@ -1364,7 +1382,8 @@ function wizImportFolder(inner) {
   inner.innerHTML = `
     <h2 class="wiz-h">Use an existing server</h2>
     <p class="wiz-p">Point Spawnpoint at a folder that already has a Minecraft server in it. Nothing gets moved or deleted.</p>
-    <div class="row"><input class="input mono" id="impDir" value="${esc(W.dir || '')}" placeholder="C:\\Users\\you\\my-server" readonly/><button class="btn primary" id="impBrowse">${icon('folder')} Choose folder</button></div>
+    <div class="row"><input class="input mono" id="impDir" value="${esc(W.dir || '')}" placeholder="C:\\Users\\you\\my-server" ${REMOTE ? 'spellcheck="false"' : 'readonly'}/><button class="btn primary" id="impBrowse">${REMOTE ? `${icon('search')} Check folder` : `${icon('folder')} Choose folder`}</button></div>
+    ${REMOTE ? '<div class="hint" style="margin-top:8px">Type the folder\'s full path on the PC.</div>' : ''}
     ${ins ? `
       <div class="card" style="margin-top:18px">
         ${!ins.jars.length && !ins.launchArgs ? `<div class="banner warn" style="margin:0">${icon('alert')}<div>There's no server .jar in this folder. Pick the folder that contains the server jar (and usually a <b>world</b> folder).</div></div>` : `
@@ -1379,7 +1398,7 @@ function wizImportFolder(inner) {
         <div class="hint" style="margin-top:12px">${ins.hasWorld ? '✓ Found a world folder.' : 'No world folder yet. One is created on first start.'} ${ins.hasProperties ? '✓ Found server.properties.' : ''}</div>`}
       </div>` : ''}`;
   $('#impBrowse').onclick = async () => {
-    const d = await attempt(() => call('dialog:folder', { title: 'Choose your server folder' }));
+    const d = REMOTE ? $('#impDir').value.trim() : await attempt(() => call('dialog:folder', { title: 'Choose your server folder' }));
     if (!d) return;
     const r = await attempt(() => call('install:inspect', d));
     if (!r) return;
@@ -1447,11 +1466,12 @@ function firewallRow() {
   const f = S.firewall;
   if (S.firewallBusy) return `<div class="fw-line"><span class="spinner"></span><span>Waiting for Windows… click <b>Yes</b> on the permission prompt.</span></div>`;
   if (!f) return `<div class="fw-line muted"><span class="spinner"></span><span>Checking Windows Firewall…</span></div>`;
-  if (f.error) return `<div class="fw-line muted">${icon('shield')}<span>Couldn't check Windows Firewall. <a id="fwFix">Fix it anyway</a></span></div>`;
+  if (f.error) return `<div class="fw-line muted">${icon('shield')}<span>Couldn't check Windows Firewall.${REMOTE ? '' : ' <a id="fwFix">Fix it anyway</a>'}</span></div>`;
   if (f.state === 'ok') return `<div class="fw-line ok">${icon('shieldCheck')}<span>Windows Firewall lets Java through${f.profile === 'Public' ? ' <span class="faint">(network set to Public)</span>' : ''}</span></div>`;
   const msg = f.state === 'blocked'
     ? '<b>Windows Firewall is blocking Java</b>, so other devices can’t join.'
     : 'No firewall rule for Java yet. Other devices may not be able to join.';
+  if (REMOTE) return `<div class="fw-line ${f.state === 'blocked' ? 'err' : 'warn'}">${icon('alert')}<span>${msg} Fix it on the PC: Windows asks for permission there.</span></div>`;
   return `<div class="fw-line ${f.state === 'blocked' ? 'err' : 'warn'}">${icon('alert')}<span>${msg}</span><button class="btn sm ${f.state === 'blocked' ? 'primary' : ''}" id="fwFix">Fix firewall</button></div>`;
 }
 let fwCheckedAt = 0;
@@ -1495,8 +1515,8 @@ function playitPanel() {
       <span><b>playit.gg tunnel</b><span class="hint" style="display:block">No router setup needed${extra}</span></span></label>`;
   if (p.state === 'linking') {
     return `${head()}
-      <div class="pf-status"><span class="spinner"></span><span>${p.linkStep === 'approve' ? 'Click <b>Approve</b> on the playit.gg page in your browser…' : 'Log in or sign up on the playit.gg page that opened, then approve Spawnpoint…'}</span></div>
-      <div class="row" style="margin-top:10px"><button class="btn sm" data-ext="${esc(p.linkUrl)}">${icon('external')} Open the page again</button><button class="btn sm ghost" id="plCancel">Cancel</button></div>`;
+      <div class="pf-status"><span class="spinner"></span><span>${p.linkStep === 'approve' ? 'Click <b>Approve</b> on the playit.gg page in your browser…' : REMOTE ? 'Open the playit.gg page, log in or sign up, then approve Spawnpoint…' : 'Log in or sign up on the playit.gg page that opened, then approve Spawnpoint…'}</span></div>
+      <div class="row" style="margin-top:10px"><button class="btn sm ${REMOTE && p.linkStep !== 'approve' ? 'primary' : ''}" data-ext="${esc(p.linkUrl)}">${icon('external')} ${REMOTE ? 'Open playit.gg' : 'Open the page again'}</button><button class="btn sm ghost" id="plCancel">Cancel</button></div>`;
   }
   if (!p.linked) {
     return `${head()}
@@ -1633,7 +1653,7 @@ function renderMods(view) {
   if (!supported && S.modsTab !== 'packs') S.modsTab = 'packs';
   $('#pageActions').innerHTML = supported ? `
     <button class="btn" id="modImport" title="A Modrinth .mrpack, or a server pack .zip from CurseForge, FTB or ATM">${icon('download')} Import modpack file</button>
-    <button class="btn" id="modFolder">${icon('folder')} Open folder</button>` : `<button class="btn" id="modImport" title="A Modrinth .mrpack, or a server pack .zip from CurseForge, FTB or ATM">${icon('download')} Import modpack file</button>`;
+    <button class="btn pc-only" id="modFolder">${icon('folder')} Open folder</button>` : `<button class="btn" id="modImport" title="A Modrinth .mrpack, or a server pack .zip from CurseForge, FTB or ATM">${icon('download')} Import modpack file</button>`;
   view.innerHTML = `
     ${!supported ? `<div class="banner info">${icon('info')}<div>Vanilla servers can't load mods or plugins. Pick a <b>modpack</b> below to switch over automatically, or <a id="toFabric">switch to Fabric</a> (your world is kept) and add mods one by one.</div></div>` : ''}
     ${S.modsChanged && !isStopped() ? `<div class="banner warn">${icon('alert')}<div class="grow">Restart the server to load your ${word} changes.</div><button class="btn sm" id="modRestart">${icon('restart')} Restart now</button></div>` : ''}
@@ -1874,6 +1894,167 @@ async function renderBackgroundTab(body) {
   $('#scBackup').onchange = (e) => save({ schedule: { backup: e.target.checked } });
 }
 
+// ---------------------------------------------------------------- settings: remote access
+const RA_KIND = { lan: 'Home network', tailscale: 'Tailscale · from anywhere', other: 'Other network' };
+
+function raDevices(r) {
+  if (!r.sessions.length) return `<div class="empty">No devices signed in yet.</div>`;
+  return `<table class="table"><thead><tr><th>Device</th><th>Last used</th><th></th></tr></thead><tbody>
+    ${r.sessions.map((d) => `<tr>
+      <td><b style="font-weight:600">${esc(d.device)}</b>${d.current ? ' <span class="ra-tag lan">This browser</span>' : d.connected ? ' <span class="ra-tag lan">Connected now</span>' : ''}
+        <div class="small faint" style="margin-top:2px">${esc(d.ip || '')} · signed in ${esc(fmtDate(d.createdAt))}</div></td>
+      <td class="muted small">${d.connected ? 'Now' : esc(timeAgo(d.lastSeenAt))}</td>
+      <td class="actions">${REMOTE ? (d.current ? '<button class="btn sm" id="raOutMe">Sign out</button>' : '') : `<button class="btn sm ghost" data-raout="${esc(d.id)}">Sign out</button>`}</td>
+    </tr>`).join('')}</tbody></table>`;
+}
+
+function raFirewallRow() {
+  const f = S.remoteFw;
+  if (S.info.platform !== 'win32') return '';
+  if (S.remoteFwBusy) return `<div class="fw-line"><span class="spinner"></span><span>Waiting for Windows… click <b>Yes</b> on the permission prompt.</span></div>`;
+  if (!f) return `<div class="fw-line muted"><span class="spinner"></span><span>Checking Windows Firewall…</span></div>`;
+  if (f.error) return `<div class="fw-line muted">${icon('shield')}<span>Couldn't check Windows Firewall. If your Mac can't connect, <a id="raFwFix">allow Spawnpoint through it</a>.</span></div>`;
+  if (f.state === 'ok') return `<div class="fw-line ok">${icon('shieldCheck')}<span>Windows Firewall lets other computers connect</span></div>`;
+  const msg = f.state === 'blocked'
+    ? '<b>Windows Firewall is blocking Spawnpoint</b>, so other computers can’t connect.'
+    : 'No firewall rule for Spawnpoint yet. If your Mac can’t connect, allow it.';
+  return `<div class="fw-line ${f.state === 'blocked' ? 'err' : 'warn'}">${icon('alert')}<span>${msg}</span><button class="btn sm ${f.state === 'blocked' ? 'primary' : ''}" id="raFwFix">Allow through firewall</button></div>`;
+}
+
+async function refreshRemoteFirewall() {
+  if (REMOTE || S.info.platform !== 'win32') return;
+  try {
+    S.remoteFw = await call('remote:firewall');
+  } catch (e) {
+    S.remoteFw = { error: e.message };
+  }
+  drawRemoteFirewall();
+}
+function drawRemoteFirewall() {
+  const row = $('#raFw');
+  if (!row) return;
+  row.innerHTML = raFirewallRow();
+  const b = $('#raFwFix', row);
+  if (b) b.onclick = async () => {
+    S.remoteFwBusy = true;
+    drawRemoteFirewall();
+    try {
+      S.remoteFw = await call('remote:firewallFix');
+      if (S.remoteFw.state === 'ok') toast('Windows Firewall now lets other computers reach Spawnpoint', 'ok');
+    } catch (e) {
+      toast(e.message, 'err', 7000);
+    }
+    S.remoteFwBusy = false;
+    drawRemoteFirewall();
+  };
+}
+
+async function renderRemoteTab(body) {
+  const r = await attempt(() => call('remote:status'));
+  if (!r || !body.isConnected) return;
+  S.remote = r;
+
+  if (REMOTE) {
+    body.innerHTML = `
+      <div class="banner ok">${icon('check')}<div>You're controlling <b>${esc(r.pcName)}</b> from this browser. To turn remote access off, change the password or the port, use Spawnpoint on the PC.</div></div>
+      <div class="section-title">Signed-in devices</div>
+      <div class="card" style="padding:8px 8px 4px">${raDevices(r)}</div>
+      <div class="section-title">Tips</div>
+      <div class="card"><ol class="ra-steps">
+        <li>In Safari on a Mac, choose <b>File → Add to Dock</b> to open Spawnpoint like an app.</li>
+        <li>This works while the PC is on and Spawnpoint is running on it (in the tray is fine).</li>
+        <li>Choosing folders on the PC isn't possible from here, so type paths where you need them.</li>
+      </ol></div>`;
+    const out = $('#raOutMe');
+    if (out) out.onclick = () => window.sp.signOut();
+    return;
+  }
+
+  const on = r.enabled;
+  let state = '';
+  if (!r.hasPassword) state = `<div class="pf-status" style="margin-top:14px"><span class="dot"></span><span>Set a password below first, then turn this on.</span></div>`;
+  else if (on && r.error) state = `<div class="fw-line err" style="margin-top:14px">${icon('alert')}<span>${esc(r.error)}</span></div>`;
+  else if (on && r.running) state = `<div class="pf-status ok" style="margin-top:14px"><span class="dot running"></span><span>On, port ${r.port}${r.connected ? ` · ${r.connected} device${r.connected === 1 ? '' : 's'} connected` : ''}</span></div>`;
+
+  const hasTs = r.urls.some((u) => u.kind === 'tailscale');
+  body.innerHTML = `
+    <div class="section-title">Control this PC from your Mac</div>
+    <div class="card">
+      <label class="row" style="gap:12px;cursor:${r.hasPassword ? 'pointer' : 'default'}"><span class="switch"><input type="checkbox" id="raOn" ${on ? 'checked' : ''} ${r.hasPassword ? '' : 'disabled'}/><span></span></span>
+        <div class="grow"><div style="font-weight:600">Remote access</div><div class="hint">Open Spawnpoint in a web browser on your MacBook (or any computer, tablet or phone) and do everything you can here: start and stop, console, players, mods, settings and backups, without touching this PC.</div></div></label>
+      ${state}
+    </div>
+
+    ${on && r.running ? `
+    <div class="section-title">Open it on your Mac</div>
+    <div class="card">
+      ${r.urls.length ? r.urls.map((u) => `<div class="ra-url"><span class="ra-tag ${u.kind}">${RA_KIND[u.kind]}</span><span class="u grow sel">${esc(u.url)}</span><button class="btn sm" data-copy="${esc(u.url)}">${icon('copy')} Copy</button></div>`).join('')
+        : `<div class="empty">This PC doesn't seem to be on a network right now.</div>`}
+      <ol class="ra-steps" style="margin-top:14px">
+        <li>On your MacBook, open Safari (or any browser) and go to ${r.urls[0] ? `<b class="mono">${esc(r.urls[0].url)}</b>` : 'the address above'}.</li>
+        <li>Sign in with your password. It stays signed in for 30 days.</li>
+        <li>Optional: in Safari choose <b>File → Add to Dock</b> to get a Spawnpoint icon on the Mac.</li>
+      </ol>
+      <div class="hint" style="margin-top:10px">${hasTs
+        ? 'The Tailscale address works from anywhere, as long as Tailscale is on on both computers. The home network address only works on the same Wi-Fi.'
+        : 'The home network address works when the Mac is on the same Wi-Fi as this PC. To use it from anywhere, install <a data-ext="https://tailscale.com/download">Tailscale</a> (free) on this PC and the Mac and sign in to the same account on both; a Tailscale address then appears here. Don’t forward this port on your router.'}</div>
+      <div id="raFw" style="margin-top:12px"></div>
+    </div>` : ''}
+
+    <div class="section-title">Password</div>
+    <div class="card">
+      <form class="row" id="raPassForm" autocomplete="off">
+        <input class="input" type="password" id="raPass" placeholder="${r.hasPassword ? 'New password' : 'Choose a password'}" autocomplete="new-password" style="max-width:320px"/>
+        <button class="btn ${r.hasPassword ? '' : 'primary'}" type="submit">${icon('check')} ${r.hasPassword ? 'Change password' : 'Set password'}</button>
+      </form>
+      <div class="hint" style="margin-top:10px">At least 6 characters. You type it once on each computer.${r.hasPassword ? ' Changing it signs every device out.' : ''}</div>
+    </div>
+
+    <div class="section-title">Signed-in devices</div>
+    <div class="card" style="padding:8px 8px 4px">${raDevices(r)}
+      ${r.sessions.length > 1 ? `<div class="row" style="padding:8px 4px 6px"><button class="btn sm danger" id="raOutAll">Sign out everywhere</button></div>` : ''}</div>
+
+    <div class="section-title">Port</div>
+    <div class="card">
+      <div class="row" style="align-items:flex-end;gap:12px">
+        <div class="field" style="width:160px"><label>Port</label><input class="input" type="number" id="raPort" min="1024" max="65535" value="${esc(r.port)}"/></div>
+        <button class="btn" id="raPortSave">Save</button>
+      </div>
+      <div class="hint" style="margin-top:10px">Leave it on 8585 unless another program on this PC uses that port.</div>
+    </div>
+
+    ${r.startWithWindows ? '' : `<div class="banner warn" style="margin-top:18px">${icon('alert')}<div class="grow">Remote access only works while Spawnpoint is running on this PC. Turn on <b>Start with Windows</b> so it comes back after the PC restarts, and keep the PC from going to sleep.
+      <div style="margin-top:8px"><button class="btn sm" id="raBg">Turn on Start with Windows</button></div></div></div>`}`;
+
+  const redraw = (st) => { if (st) { S.remote = st; renderRemoteTab(body); } };
+  $('#raOn').onchange = async (e) => {
+    const st = await attempt(() => call('remote:configure', { enabled: e.target.checked }));
+    if (st?.enabled && st.running) toast('Remote access is on. Windows may ask about the firewall: allow it.', 'ok', 6000);
+    redraw(st || S.remote);
+  };
+  $('#raPassForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const pw = $('#raPass').value;
+    const st = await attempt(() => call('remote:setPassword', pw), e.submitter);
+    if (st) { $('#raPass').value = ''; toast(r.hasPassword ? 'Password changed. Other devices need to sign in again.' : 'Password set. Now turn on remote access.', 'ok', 4500); redraw(st); }
+  };
+  $('#raPortSave').onclick = async (e) => {
+    const st = await attempt(() => call('remote:configure', { port: +$('#raPort').value }), e.currentTarget);
+    if (st) { toast(`Port set to ${st.port}`, 'ok', 2500); redraw(st); }
+  };
+  $$('[data-raout]', body).forEach((b) => (b.onclick = async () => redraw(await attempt(() => call('remote:signOut', b.dataset.raout), b))));
+  if ($('#raOutAll')) $('#raOutAll').onclick = async (e) => {
+    const ok = await confirmBox({ title: 'Sign out everywhere?', body: 'Every browser that signed in to Spawnpoint has to enter the password again.', ok: 'Sign out everywhere', danger: true });
+    if (ok) redraw(await attempt(() => call('remote:signOut', 'all'), e.currentTarget));
+  };
+  if ($('#raBg')) $('#raBg').onclick = async (e) => {
+    const c = await attempt(() => call('config:set', { background: { startWithWindows: true, closeToTray: true } }), e.currentTarget);
+    if (c) { S.config = c; toast('Spawnpoint now starts with Windows, in the tray', 'ok'); renderRemoteTab(body); }
+  };
+  $$('[data-copy]', body).forEach((b) => (b.onclick = () => copy(b.dataset.copy)));
+  if (on && r.running) { drawRemoteFirewall(); refreshRemoteFirewall(); }
+}
+
 // ---------------------------------------------------------------- settings: discord
 const DISCORD_EVENTS = [
   ['online', 'Server online', 'With the address to join'],
@@ -2074,6 +2255,12 @@ async function boot() {
     if (S.page === 'dashboard') renderPage();
   });
   window.sp.onBusy((b) => { S.busy = b; if (!b) S.progress = null; renderTask(); });
+  let raTimer = null;
+  window.sp.onRemote?.(() => {
+    if (S.page !== 'settings' || S.settingsTab !== 'remote' || $('#raPass')?.value || $('#raPass:focus') || $('#raPort:focus')) return;
+    clearTimeout(raTimer);
+    raTimer = setTimeout(() => { const b = $('#settingsBody'); if (b) renderRemoteTab(b); }, 400);
+  });
   window.sp.onInstallLog((line) => {
     W.log.push(line);
     const lg = $('#instLog');

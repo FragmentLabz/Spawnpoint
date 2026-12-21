@@ -32,13 +32,26 @@ Spawnpoint updates itself. It checks this repo's releases when it starts and eve
 - **playit.gg tunnel:** link a free playit.gg account in a couple of clicks and friends get an address like `name.joinmc.link` that works without any router setup.
 - **Windows Firewall:** shows whether Java is allowed through and fixes it in one click (Windows asks for permission once).
 - **Import:** point it at an existing server folder (for example one from Crafty Controller) and it runs that instead.
+- **Remote control:** use Spawnpoint from a browser on another computer, like a MacBook, without touching the PC. See below.
+
+## Remote control (from your Mac or any other computer)
+
+Spawnpoint can show its whole interface in a web browser on another computer: start and stop, console, players, mods (you can even upload a modpack file from the Mac), settings and backups.
+
+1. On the PC, open **Settings → Remote access**, set a password, and turn **Remote access** on. If Windows asks about the firewall, allow it (or use **Allow through firewall** on that page).
+2. On the Mac, open Safari and go to the **Home network** address shown there, for example `http://192.168.1.20:8585`. Sign in with the password; it stays signed in for 30 days.
+3. Optional: in Safari choose **File → Add to Dock** to get a Spawnpoint icon on the Mac.
+
+It works while the PC is on and Spawnpoint is running (in the tray is fine), so turn on **Start with Windows**. The home network address only works on the same Wi-Fi. To use it from anywhere, install [Tailscale](https://tailscale.com/download) on both computers and sign in to the same account: a Tailscale address then appears on the Remote access page. Don't forward the remote-control port on your router.
+
+A few things only work at the PC: opening folders in File Explorer, Windows' folder and file pickers (type the path instead), and fixing the firewall (Windows asks for permission on the PC). Changing the password signs every browser out, and **Signed-in devices** shows who's signed in.
 
 ## Where things live
 
 - Server files: `C:\Users\<you>\Spawnpoint\server` by default (you can choose another folder).
 - Backups: the `backups` folder inside the server folder (changeable on the Backups page).
 - Old files from **Reset server**: `C:\Users\<you>\Spawnpoint\old-servers\<folder>-<date>` (next to the server folder). Delete them once you're sure you don't need them.
-- App settings, downloaded Java and the playit.gg program: `%APPDATA%\Spawnpoint`.
+- App settings, downloaded Java and the playit.gg program: `%APPDATA%\Spawnpoint`. The remote-control password is stored only as a scrypt hash.
 - playit.gg's key: `%LOCALAPPDATA%\playit_gg\playit.toml` (shared with the official playit program).
 
 ## Building from source
@@ -60,4 +73,4 @@ git push
 
 If there's no release for that version yet, the workflow builds `Spawnpoint-Setup-1.2.1.exe` and publishes it with `latest.yml`, and everyone's copy of Spawnpoint picks it up.
 
-Project layout: `main.js` (Electron main process, tray and IPC), `preload.js`, `lib/` (server process, installers, Java, properties, players, backups, reset, UPnP, playit.gg, Discord, Modrinth mods, firewall, performance), `renderer/` (the UI: plain HTML, CSS and JS).
+Project layout: `main.js` (Electron main process, tray and IPC), `preload.js`, `lib/` (server process, installers, Java, properties, players, backups, reset, UPnP, playit.gg, Discord, Modrinth mods, firewall, performance, remote control), `renderer/` (the UI: plain HTML, CSS and JS; `remote.js` is only loaded when the UI is opened in a browser).

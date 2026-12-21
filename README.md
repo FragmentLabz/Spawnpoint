@@ -30,6 +30,7 @@ Spawnpoint updates itself. It checks this repo's releases when it starts and eve
   - **Live map:** one click installs BlueMap, accepts its texture download for you and shows the map right in Spawnpoint, with links for your Wi-Fi and (with port forwarding) for friends anywhere.
   - **Voice chat:** one click installs Simple Voice Chat and opens its UDP port on your router too. It's included in the mod pack for friends.
   - **Discord chat bridge:** Minecraft chat, joins, deaths and advancements go to a Discord channel, and messages there show up in game. Uses the bot from Settings → Discord (it needs **Message Content Intent** switched on in the Developer Portal; Spawnpoint explains if it's off).
+- **Files:** browse the server folder and edit configs (`.toml`, `.json`, `.properties`, `.yml`…) with line numbers and Ctrl+S. It won't overwrite a file the server changed meanwhile, warns about broken JSON, keeps Windows line endings, and deleted files go to the Recycle Bin. Add, download, rename and make folders, from the PC or from a browser. Nothing outside the server folder can be reached.
 - **Performance:** live CPU, memory, TPS (server lag) and player charts for the last 15 minutes or hour.
 - **Settings:** a friendly editor for `server.properties`, plus RAM, Java, JVM flags (Aikar's) and auto-restart on crash.
 - **Backups:** one-click or scheduled zip backups of the world, safe while people are playing. Restore makes a backup of the current world first.
@@ -50,6 +51,8 @@ Spawnpoint can show its whole interface in a web browser on another computer: st
 1. On the PC, open **Settings → Remote access**, set a password, and turn **Remote access** on. If Windows asks about the firewall, allow it (or use **Allow through firewall** on that page).
 2. On the Mac, open Safari and go to the **Home network** address shown there, for example `http://192.168.1.20:8585`. Sign in with the password; it stays signed in for 30 days.
 3. Optional: in Safari choose **File → Add to Dock** to get a Spawnpoint icon on the Mac.
+
+It works on phones too: the layout switches to a tab bar at the bottom. On an iPhone, use Safari's **Share → Add to Home Screen** for an app icon.
 
 It works while the PC is on and Spawnpoint is running (in the tray is fine), so turn on **Start with Windows**. The home network address only works on the same Wi-Fi. To use it from anywhere, install [Tailscale](https://tailscale.com/download) on both computers and sign in to the same account: a Tailscale address then appears on the Remote access page. Don't forward the remote-control port on your router.
 

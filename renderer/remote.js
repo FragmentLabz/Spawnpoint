@@ -186,46 +186,42 @@
 
   // ---------------------------------------------------------------- things done on this computer
 
-  /** Pick a modpack on this computer and upload it to the PC. Resolves to its path there, or null. */
-  function pickAndUpload() {
-    return new Promise((resolve, reject) => {
+  /** Open this computer's file picker (must run inside a click). Resolves to the chosen File objects. */
+  function pickFiles({ accept = '', multiple = false } = {}) {
+    return new Promise((resolve) => {
       const input = document.createElement('input');
       input.type = 'file';
-      input.accept = '.mrpack,.zip';
+      if (accept) input.accept = accept;
+      input.multiple = multiple;
       input.style.display = 'none';
       document.body.appendChild(input);
       let settled = false;
-      const done = (v, err) => {
+      const done = (list) => {
         if (settled) return;
         settled = true;
         input.remove();
         window.removeEventListener('focus', onFocus);
-        err ? reject(err) : resolve(v);
+        resolve(list);
       };
       // Some browsers don't fire "cancel"; when the window gets focus back with no file, it was cancelled.
-      const onFocus = () => setTimeout(() => { if (!input.files?.length) done(null); }, 800);
-      input.addEventListener('cancel', () => done(null));
-      input.addEventListener('change', async () => {
-        const f = input.files[0];
-        if (!f) return done(null);
-        settled = true; // the upload below finishes it
-        input.remove();
-        window.removeEventListener('focus', onFocus);
-        try {
-          resolve(await upload(f));
-        } catch (e) {
-          reject(e);
-        }
-      });
+      const onFocus = () => setTimeout(() => { if (!input.files?.length) done([]); }, 800);
+      input.addEventListener('cancel', () => done([]));
+      input.addEventListener('change', () => done([...(input.files || [])]));
       window.addEventListener('focus', onFocus);
       input.click();
     });
   }
 
-  function upload(file) {
+  /** Pick a modpack on this computer and upload it to the PC. Resolves to its path there, or null. */
+  async function pickAndUpload() {
+    const [f] = await pickFiles({ accept: '.mrpack,.zip' });
+    return f ? upload(f) : null;
+  }
+
+  function upload(file, kind = '') {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
-      xhr.open('POST', `/api/upload?name=${encodeURIComponent(file.name)}`);
+      xhr.open('POST', `/api/upload?name=${encodeURIComponent(file.name)}${kind ? `&kind=${kind}` : ''}`);
       xhr.setRequestHeader('X-Spawnpoint', '1');
       xhr.setRequestHeader('Content-Type', 'application/octet-stream');
       xhr.upload.onprogress = (e) => emit('task:progress', { text: `Sending ${file.name} to ${info.name}`, got: e.loaded, total: e.lengthComputable ? e.total : file.size });
@@ -259,6 +255,19 @@
       const picked = pickAndUpload();
       await ready;
       return picked;
+    }
+    if (channel === 'files:upload') {
+      // File manager: pick on this computer, upload each, then move it into the server folder.
+      const picked = pickFiles({ multiple: true });
+      await ready;
+      const out = { added: [], skipped: [] };
+      for (const f of await picked) {
+        const tmp = await upload(f, 'file');
+        const r = await call('files:place', { rel: args[0]?.rel || '', name: f.name, upload: tmp });
+        if (r.added) out.added.push(r.added);
+        else out.skipped.push(r.skipped);
+      }
+      return out;
     }
     await ready;
     const j = await post('/api/call', { channel, args, clientId });

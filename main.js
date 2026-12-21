@@ -32,6 +32,7 @@ const friendspack = require('./lib/friendspack');
 const { SessionLog, summary: playerSummary } = require('./lib/playerstats');
 const { WakeListener } = require('./lib/sleeper');
 const extras = require('./lib/extras');
+const files = require('./lib/files');
 
 if (!app.requestSingleInstanceLock()) app.quit();
 
@@ -935,6 +936,8 @@ const REMOTE_BLOCKED = new Map([
   ['mods:openFolder', 'Opening folders only works on the PC.'],
   ['firewall:fix', "Fixing the firewall needs someone at the PC to click Yes on Windows' permission prompt."],
   ['sleep:firewallFix', "Fixing the firewall needs someone at the PC to click Yes on Windows' permission prompt."],
+  ['files:pick', 'Choosing files only works on the PC.'],
+  ['files:upload', 'Choosing files only works on the PC.'],
 ]);
 
 remote = new RemoteServer({
@@ -1450,3 +1453,65 @@ handle('discord:bridge', async ({ enabled, channelId } = {}) => {
   else discord.setBot({ bridge: { state: 'off' } });
   return discord.bot;
 });
+
+
+// =====================================================================================
+// 1.9: file & config editor
+// =====================================================================================
+const fileErr = (fn) => async (...a) => {
+  try {
+    return await fn(...a);
+  } catch (e) {
+    // Plain words instead of "EPERM: operation not permitted, rename …"
+    if (e instanceof files.FileError) throw e;
+    if (e.code === 'EBUSY' || e.code === 'EPERM') throw new Error('Windows says that file is in use (the server may have it open). Stop the server and try again.');
+    if (e.code === 'ENOENT') throw new Error('That file or folder doesn’t exist any more');
+    if (e.code === 'EACCES') throw new Error("Windows won't let Spawnpoint change that file");
+    throw e;
+  }
+};
+handle('files:list', fileErr((rel) => files.list(requireDir(), rel)));
+handle('files:read', fileErr((rel) => files.read(requireDir(), rel)));
+handle('files:write', fileErr(({ rel, text, expectedMtime, crlf, bom, create }) => files.write(requireDir(), rel, text, { expectedMtime, crlf, bom, create })));
+handle('files:mkdir', fileErr(({ rel, name }) => files.mkdir(requireDir(), rel, name)));
+handle('files:rename', fileErr(({ rel, name }) => files.rename(requireDir(), rel, name)));
+handle('files:delete', fileErr((rel) => files.remove(requireDir(), rel, (p) => shell.trashItem(p))));
+handle('files:download', fileErr(async (rel) => {
+  const { full } = files.resolveIn(requireDir(), rel);
+  if (!fs.statSync(full).isFile()) throw new Error('Only files can be downloaded, not folders');
+  if (isRemoteCall()) return { url: remote.offerDownload(full, path.basename(full)) };
+  const r = await dialog.showSaveDialog(win, { title: 'Save a copy', defaultPath: path.join(app.getPath('downloads'), path.basename(full)) });
+  if (r.canceled || !r.filePath) return null;
+  fs.copyFileSync(full, r.filePath);
+  shell.showItemInFolder(r.filePath);
+  return { saved: r.filePath };
+}));
+// From a browser: the file was uploaded to a temporary folder first; move it into place.
+handle('files:place', fileErr(({ rel, name, upload }) => {
+  if (!remote.isUpload(upload)) throw new Error('That upload has expired. Try again.');
+  const { full } = files.resolveIn(requireDir(), rel);
+  if (fs.existsSync(path.join(full, path.basename(String(name))))) {
+    fs.rmSync(upload, { force: true });
+    return { skipped: name }; // never replace a file by surprise
+  }
+  files.place(requireDir(), rel, name, upload);
+  return { added: name };
+}));
+// On the PC: choose files with Windows' picker and copy them in.
+const pickFiles = fileErr(async ({ rel }) => {
+  const r = await dialog.showOpenDialog(win, { title: 'Add files to the server folder', properties: ['openFile', 'multiSelections'] });
+  const out = { added: [], skipped: [] };
+  if (r.canceled) return out;
+  const { full } = files.resolveIn(requireDir(), rel);
+  for (const src of r.filePaths) {
+    const dest = path.join(full, path.basename(src));
+    if (fs.existsSync(dest)) out.skipped.push(path.basename(src)); // never replace a file by surprise
+    else {
+      fs.copyFileSync(src, dest);
+      out.added.push(path.basename(src));
+    }
+  }
+  return out;
+});
+handle('files:pick', pickFiles);
+handle('files:upload', pickFiles); // in a browser, remote.js handles this one itself

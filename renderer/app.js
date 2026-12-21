@@ -17,6 +17,9 @@ const ICONS = {
   trash: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
   download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
+  file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>',
+  pencil: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
+  menu: '<line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="18" y2="18"/>',
   sparkles: '<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/>',
   map: '<path d="M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z"/><path d="M15 5.764v15"/><path d="M9 3.236v15"/>',
   mic: '<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/>',
@@ -227,6 +230,7 @@ const PAGES = [
   { id: 'players', label: 'Players', icon: 'users' },
   { id: 'mods', label: 'Mods', icon: 'puzzle' },
   { id: 'extras', label: 'Extras', icon: 'sparkles' },
+  { id: 'files', label: 'Files', icon: 'folder' },
   { id: 'performance', label: 'Performance', icon: 'activity' },
   { id: 'settings', label: 'Settings', icon: 'sliders' },
   { id: 'backups', label: 'Backups', icon: 'archive' },
@@ -305,6 +309,44 @@ function renderNav() {
     return `<button class="nav-item ${S.page === p.id ? 'active' : ''}" data-page="${p.id}">${icon(p.icon)}<span>${p.label}</span>${count}</button>`;
   }).join('');
   $$('#nav [data-page]').forEach((b) => (b.onclick = () => go(b.dataset.page)));
+  renderPhoneNav();
+}
+
+// Phones: a tab bar at the bottom instead of the sidebar (CSS shows it on narrow screens only).
+const PHONE_TABS = ['dashboard', 'console', 'players', 'extras'];
+function renderPhoneNav() {
+  let bar = $('#phoneNav');
+  if (!bar) {
+    bar = document.createElement('nav');
+    bar.id = 'phoneNav';
+    bar.className = 'phone-nav';
+    document.body.appendChild(bar);
+  }
+  const more = !PHONE_TABS.includes(S.page);
+  bar.innerHTML = PHONE_TABS.map((id) => {
+    const p = PAGES.find((x) => x.id === id);
+    const n = id === 'players' && S.status.players?.length ? `<span class="pn-count">${S.status.players.length}</span>` : '';
+    return `<button class="pn-item ${S.page === id ? 'active' : ''}" data-pn="${id}">${icon(p.icon)}<span>${p.label}</span>${n}</button>`;
+  }).join('') + `<button class="pn-item ${more ? 'active' : ''}" id="pnMore">${icon('menu')}<span>More</span></button>`;
+  $$('[data-pn]', bar).forEach((b) => (b.onclick = () => go(b.dataset.pn)));
+  $('#pnMore', bar).onclick = openPhoneMore;
+}
+
+function openPhoneMore() {
+  const root = $('#modalRoot');
+  const rest = PAGES.filter((p) => !PHONE_TABS.includes(p.id));
+  root.innerHTML = `<div class="modal-back sheet-back"><div class="sheet">
+    <div class="sheet-grab"></div>
+    <div class="sheet-server">${$('#serverCard').innerHTML}</div>
+    <div class="sheet-pages">${rest.map((p) => `<button class="nav-item ${S.page === p.id ? 'active' : ''}" data-sheet="${p.id}">${icon(p.icon)}<span>${p.id === 'mods' && installed()?.type === 'paper' ? 'Plugins' : p.label}</span></button>`).join('')}</div>
+    ${REMOTE ? `<div class="sheet-foot"><span class="small muted grow">Signed in to <b>${esc(window.sp.pcName || 'your PC')}</b></span><button class="btn sm ghost" id="sheetOut">Sign out</button></div>` : ''}
+  </div></div>`;
+  const close = () => (root.innerHTML = '');
+  $('.sheet-back', root).onclick = (e) => e.target.classList.contains('sheet-back') && close();
+  $$('[data-sheet]', root).forEach((b) => (b.onclick = () => { close(); go(b.dataset.sheet); }));
+  wireControls($('.sheet-server', root));
+  $$('.sheet-server [data-act]', root).forEach((b) => b.addEventListener('click', close));
+  if ($('#sheetOut')) $('#sheetOut').onclick = () => window.sp.signOut();
 }
 
 function renderServerCard() {
@@ -338,6 +380,7 @@ function renderTask() {
 }
 
 function go(page) {
+  if (S.page === 'files' && page !== 'files' && F.open?.dirty && !confirm(`You haven't saved ${F.open.path}. Leave anyway?`)) return;
   S.page = page;
   if (REMOTE) try { sessionStorage.setItem('sp.page', page); } catch { /* private mode */ }
   renderNav();
@@ -352,7 +395,7 @@ function renderPage() {
   $('#pageActions').innerHTML = '';
   view.className = 'view';
   view.onscroll = null;
-  ({ dashboard: renderDashboard, console: renderConsole, players: renderPlayers, mods: renderMods, extras: renderExtras, performance: renderPerformance, settings: renderSettings, backups: renderBackups })[S.page](view);
+  ({ dashboard: renderDashboard, console: renderConsole, players: renderPlayers, mods: renderMods, extras: renderExtras, files: renderFiles, performance: renderPerformance, settings: renderSettings, backups: renderBackups })[S.page](view);
 }
 
 // ---------------------------------------------------------------- dashboard
@@ -2436,6 +2479,219 @@ async function wireBridgeSettings(body) {
     await attempt(() => call('discord:bridge', { enabled: false }));
     await apply({ enabled: true });
   };
+}
+
+// ---------------------------------------------------------------- 1.9: file & config editor
+function promptBox({ title, body = '', value = '', ok = 'OK', placeholder = '' }) {
+  return new Promise((resolve) => {
+    const root = $('#modalRoot');
+    root.innerHTML = `<div class="modal-back"><div class="modal">
+      <h3>${esc(title)}</h3>${body ? `<p>${body}</p>` : ''}
+      <input class="input" id="promptIn" value="${esc(value)}" placeholder="${esc(placeholder)}" spellcheck="false" style="margin-top:12px"/>
+      <div class="acts"><button class="btn ghost" data-r="0">Cancel</button><button class="btn primary" data-r="1">${esc(ok)}</button></div>
+    </div></div>`;
+    const input = $('#promptIn', root);
+    const done = (v) => { root.innerHTML = ''; document.removeEventListener('keydown', key); resolve(v); };
+    const key = (e) => { if (e.key === 'Escape') done(null); if (e.key === 'Enter') done(input.value.trim() || null); };
+    document.addEventListener('keydown', key);
+    root.querySelectorAll('[data-r]').forEach((b) => (b.onclick = () => done(b.dataset.r === '1' ? input.value.trim() || null : null)));
+    setTimeout(() => { input.focus(); const dot = value.lastIndexOf('.'); input.setSelectionRange(0, dot > 0 ? dot : value.length); }, 30);
+  });
+}
+
+const FILE_ICON = (e) => (e.type === 'dir' ? 'folder' : /\.(jar|zip|mrpack|gz)$/i.test(e.name) ? 'archive' : /\.(json|toml|ya?ml|properties|cfg|conf|ini|snbt|txt|md|log|mcmeta|mcfunction)$/i.test(e.name) ? 'file' : 'file');
+
+function fileShortcuts() {
+  const t = installed()?.type;
+  return [
+    ['server.properties', 'server.properties', 'file'],
+    ['config', 'config', 'dir'],
+    [t === 'paper' ? 'plugins' : 'mods', t === 'paper' ? 'plugins' : 'mods', 'dir'],
+    ['datapacks', 'world/datapacks', 'dir'],
+    ['logs', 'logs', 'dir'],
+  ];
+}
+
+const F = { dir: '', open: null, listing: null };
+
+async function renderFiles(view, { keepEditor = false } = {}) {
+  if (!installed()) return renderNeedsSetup(view);
+  view.className = 'view flush';
+  if (!keepEditor || !$('.files-wrap', view)) {
+    view.innerHTML = `<div class="files-wrap">
+      <div class="files-side">
+        <div class="files-tools">
+          <div class="crumbs" id="fCrumbs"></div>
+          <div class="row" style="gap:6px">
+            <button class="btn sm ghost icon" id="fNewFile" title="New file">${icon('plus')}</button>
+            <button class="btn sm ghost icon" id="fNewDir" title="New folder">${icon('folder')}</button>
+            <button class="btn sm" id="fUpload" title="${REMOTE ? 'Upload files from this computer' : 'Add files from this PC'}">${icon('import')} ${REMOTE ? 'Upload' : 'Add files'}</button>
+          </div>
+        </div>
+        <div class="files-chips">${fileShortcuts().map(([label, p, kind]) => `<button class="fchip" data-fgo="${esc(p)}" data-fkind="${kind}">${icon(kind === 'dir' ? 'folder' : 'file')}${esc(label)}</button>`).join('')}</div>
+        <div class="files-list" id="fList"><div class="empty"><span class="spinner"></span></div></div>
+      </div>
+      <div class="files-main" id="fEditor"></div>
+    </div>`;
+    $$('[data-fgo]', view).forEach((b) => (b.onclick = () => (b.dataset.fkind === 'dir' ? openDir(b.dataset.fgo) : openFile(b.dataset.fgo))));
+    $('#fNewDir').onclick = async () => {
+      const name = await promptBox({ title: 'New folder', ok: 'Create', placeholder: 'Folder name' });
+      if (name && (await attempt(() => call('files:mkdir', { rel: F.dir, name }))) !== null) openDir(F.dir);
+    };
+    $('#fNewFile').onclick = async () => {
+      const name = await promptBox({ title: 'New file', ok: 'Create', placeholder: 'e.g. notes.txt' });
+      if (!name) return;
+      const rel = F.dir ? `${F.dir}/${name}` : name;
+      const r = await attempt(() => call('files:write', { rel, text: '', create: true }));
+      if (r) { await openDir(F.dir); openFile(rel); }
+    };
+    $('#fUpload').onclick = async (e) => {
+      const r = await attempt(() => call('files:upload', { rel: F.dir }), e.currentTarget);
+      if (!r) return;
+      if (r.added.length) toast(`Added ${r.added.join(', ')}`, 'ok');
+      if (r.skipped.length) toast(`Skipped ${r.skipped.join(', ')}: a file with that name is already there. Rename or delete it first.`, 'err', 8000);
+      openDir(F.dir);
+    };
+    drawEditor();
+  }
+  await openDir(F.dir, { quiet: true });
+}
+
+async function openDir(rel, { quiet = false } = {}) {
+  const list = $('#fList');
+  if (!list) return;
+  let r;
+  try {
+    r = await call('files:list', rel);
+  } catch (e) {
+    if (!quiet) toast(e.message, 'err');
+    if (rel) return openDir('', { quiet: true }); // the folder is gone (e.g. no datapacks yet): back to the top
+    list.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+    return;
+  }
+  F.dir = r.path;
+  F.listing = r;
+  const parts = r.path ? r.path.split('/') : [];
+  $('#fCrumbs').innerHTML = `<button class="crumb" data-crumb="">${icon('folder')}server</button>${parts.map((p, i) => `<span class="faint">/</span><button class="crumb" data-crumb="${esc(parts.slice(0, i + 1).join('/'))}">${esc(p)}</button>`).join('')}`;
+  $$('[data-crumb]').forEach((b) => (b.onclick = () => openDir(b.dataset.crumb)));
+  list.innerHTML = (r.path ? `<div class="frow up" data-up="1">${icon('arrowLeft')}<span class="grow">..</span></div>` : '')
+    + (r.entries.length ? r.entries.map((e) => {
+      const rel2 = r.path ? `${r.path}/${e.name}` : e.name;
+      return `<div class="frow ${F.open?.path === rel2 ? 'active' : ''} ${e.type === 'file' && !e.editable ? 'dim' : ''}" data-frow="${esc(rel2)}" data-ftype="${e.type}" title="${esc(e.name)}">
+        ${icon(FILE_ICON(e))}<span class="fname grow">${esc(e.name)}</span>
+        <span class="fmeta">${e.type === 'file' ? esc(fmtBytes(e.size)) : ''}</span>
+        <span class="facts">
+          ${e.type === 'file' ? `<button class="btn sm ghost icon" data-fdl="${esc(rel2)}" title="Download">${icon('download')}</button>` : ''}
+          <button class="btn sm ghost icon" data-fren="${esc(rel2)}" data-name="${esc(e.name)}" title="Rename">${icon('pencil')}</button>
+          <button class="btn sm ghost icon" data-fdel="${esc(rel2)}" data-name="${esc(e.name)}" data-type="${e.type}" title="Delete">${icon('trash')}</button>
+        </span></div>`;
+    }).join('') : '<div class="empty">This folder is empty</div>');
+  if ($('[data-up]', list)) $('[data-up]', list).onclick = () => openDir(parts.slice(0, -1).join('/'));
+  $$('[data-frow]', list).forEach((row) => (row.onclick = (ev) => {
+    if (ev.target.closest('button')) return;
+    if (row.dataset.ftype === 'dir') openDir(row.dataset.frow);
+    else openFile(row.dataset.frow);
+  }));
+  $$('[data-fdl]', list).forEach((b) => (b.onclick = async () => {
+    const res = await attempt(() => call('files:download', b.dataset.fdl), b);
+    if (res?.url) saveDownload(res.url);
+  }));
+  $$('[data-fren]', list).forEach((b) => (b.onclick = async () => {
+    const name = await promptBox({ title: `Rename ${b.dataset.name}`, value: b.dataset.name, ok: 'Rename' });
+    if (!name || name === b.dataset.name) return;
+    if ((await attempt(() => call('files:rename', { rel: b.dataset.fren, name }))) === null) return;
+    if (F.open?.path === b.dataset.fren) { F.open = null; drawEditor(); }
+    openDir(F.dir);
+  }));
+  $$('[data-fdel]', list).forEach((b) => (b.onclick = async () => {
+    const ok = await confirmBox({ title: `Delete ${b.dataset.name}?`, body: `${b.dataset.type === 'dir' ? 'This folder and everything in it go' : 'It goes'} to the Recycle Bin on the PC, so you can get ${b.dataset.type === 'dir' ? 'them' : 'it'} back from there.`, ok: 'Delete', danger: true });
+    if (!ok) return;
+    if ((await attempt(() => call('files:delete', b.dataset.fdel), b)) === null) return;
+    if (F.open?.path === b.dataset.fdel || F.open?.path?.startsWith(b.dataset.fdel + '/')) { F.open = null; drawEditor(); }
+    toast(`Moved ${b.dataset.name} to the Recycle Bin`, 'ok', 2500);
+    openDir(F.dir);
+  }));
+}
+
+async function openFile(rel) {
+  if (F.open?.dirty) {
+    const ok = await confirmBox({ title: 'Discard your changes?', body: `You haven't saved <span class="mono">${esc(F.open.path)}</span>.`, ok: 'Discard', danger: true });
+    if (!ok) return;
+  }
+  let r;
+  try {
+    r = await call('files:read', rel);
+  } catch (e) {
+    return toast(e.message, 'err', 6000);
+  }
+  F.open = { ...r, orig: r.text, dirty: false };
+  const dir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
+  if (dir !== F.dir) await openDir(dir, { quiet: true });
+  else $$('[data-frow]').forEach((row) => row.classList.toggle('active', row.dataset.frow === rel));
+  drawEditor();
+}
+
+function drawEditor() {
+  const ed = $('#fEditor');
+  if (!ed) return;
+  const f = F.open;
+  if (!f) {
+    ed.innerHTML = `<div class="files-empty">${icon('file')}<div>Choose a file to edit it</div><div class="small faint">Configs (.toml, .json, .properties, .yml…) open here. Other files can be downloaded.</div></div>`;
+    return;
+  }
+  const lines = f.text.split('\n').length;
+  ed.innerHTML = `
+    <div class="ed-head">
+      <div class="grow" style="min-width:0"><div class="ed-path mono">${esc(f.path)}<span class="ed-dirty" id="edDirty" ${f.dirty ? '' : 'hidden'}> ●</span></div>
+        <div class="small faint" id="edInfo">${lines} line${lines === 1 ? '' : 's'} · ${esc(fmtBytes(f.size))} · saved ${esc(timeAgo(f.mtime))}</div></div>
+      <button class="btn sm ghost" id="edRevert" ${f.dirty ? '' : 'disabled'}>${icon('undo')} Undo changes</button>
+      <button class="btn sm primary" id="edSave" ${f.dirty ? '' : 'disabled'}>${icon('check')} Save</button>
+    </div>
+    ${!isStopped() ? `<div class="ed-note">${icon('info')}<span>The server is running. Most settings only take effect after a restart.</span>${isRunning() ? `<button class="btn sm" data-act="restart">${icon('restart')} Restart</button>` : ''}</div>` : ''}
+    <div class="ed-body"><pre class="ed-gutter" id="edGutter" aria-hidden="true"></pre><textarea id="edText" class="ed-text" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off"></textarea></div>`;
+  wireControls(ed);
+  const ta = $('#edText');
+  const gutter = $('#edGutter');
+  ta.value = f.text;
+  const numbers = () => { const n = ta.value.split('\n').length; gutter.textContent = Array.from({ length: n }, (_, i) => i + 1).join('\n'); };
+  numbers();
+  ta.onscroll = () => { gutter.scrollTop = ta.scrollTop; };
+  const markDirty = () => {
+    f.text = ta.value;
+    f.dirty = f.text !== f.orig;
+    $('#edDirty').hidden = !f.dirty;
+    $('#edSave').disabled = !f.dirty;
+    $('#edRevert').disabled = !f.dirty;
+  };
+  ta.oninput = () => { numbers(); markDirty(); };
+  ta.onkeydown = (e) => {
+    if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      document.execCommand('insertText', false, '  '); // keeps the browser's undo history
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      if (f.dirty) save();
+    }
+  };
+  $('#edRevert').onclick = () => { ta.value = f.orig; numbers(); markDirty(); };
+  const save = async () => {
+    if (/\.json$/i.test(f.path)) {
+      try { JSON.parse(ta.value); } catch (err) {
+        const ok = await confirmBox({ title: 'This JSON has a mistake', body: `${esc(err.message)}<br/><br/>Minecraft or the mod may refuse to load it. Save anyway?`, ok: 'Save anyway', danger: true });
+        if (!ok) return;
+      }
+    }
+    const btn = $('#edSave');
+    const r = await attempt(() => call('files:write', { rel: f.path, text: ta.value, expectedMtime: f.mtime, crlf: f.crlf, bom: f.bom }), btn);
+    if (!r) return;
+    Object.assign(f, { orig: ta.value, text: ta.value, dirty: false, mtime: r.mtime, size: r.size });
+    markDirty();
+    $('#edInfo').textContent = `${ta.value.split('\n').length} lines · ${fmtBytes(r.size)} · saved just now`;
+    toast(`Saved ${f.path.split('/').pop()}`, 'ok', 2000);
+    if (f.path === 'server.properties') refreshProps();
+  };
+  $('#edSave').onclick = save;
 }
 
 // ---------------------------------------------------------------- settings: remote access

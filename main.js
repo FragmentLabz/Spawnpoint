@@ -24,12 +24,14 @@ const mods = require('./lib/mods');
 const serverpack = require('./lib/serverpack');
 const { PerfMonitor } = require('./lib/perf');
 const { Playit } = require('./lib/playit');
-const { DiscordLink } = require('./lib/discord');
+const { DiscordLink, tellrawFor } = require('./lib/discord');
 const { RemoteServer, isRemoteCall, remoteContext, hashPassword, remoteUrls } = require('./lib/remote');
 const crash = require('./lib/crash');
 const jarinfo = require('./lib/jarinfo');
 const friendspack = require('./lib/friendspack');
 const { SessionLog, summary: playerSummary } = require('./lib/playerstats');
+const { WakeListener } = require('./lib/sleeper');
+const extras = require('./lib/extras');
 
 if (!app.requestSingleInstanceLock()) app.quit();
 
@@ -41,6 +43,7 @@ let tray = null;
 let quitting = false;
 const startHidden = process.argv.includes('--hidden'); // launched by "Start with Windows"
 let busy = null; // name of a long task in progress (install / backup / restore)
+let sleepState = 'off'; // 'off' | 'asleep' (stopped, Spawnpoint answering on the port) — see the 1.8 section
 let remote = null; // remote-control web server (lib/remote.js), set up further down
 
 /** Push an update to the app window and to any browser using remote control. */
@@ -53,6 +56,7 @@ server.on('line', (l) => send('server:line', l));
 server.on('state', (s) => send('server:state', s));
 
 // ---------- port forwarding (UPnP) ----------
+let lastFwState = 'off';
 const forwarder = new PortForwarder({
   // Test hook for automated UI tests (points discovery at a fake router). Unused in normal runs.
   discoverOpts: process.env.SPAWNPOINT_UPNP_TEST
@@ -60,8 +64,10 @@ const forwarder = new PortForwarder({
     : {},
   onStatus: (st) => {
     send('net:portStatus', st);
-    if (st.state === 'open') server.info(`Port ${st.port} is forwarded on your router${st.router ? ` (${st.router})` : ''}.`);
-    if (st.state === 'failed') server.info(`Couldn't forward port ${st.port}: ${st.error}`);
+    // Only on changes: the status is also re-sent when extra ports (voice chat, map) are added.
+    if (st.state === 'open' && lastFwState !== 'open') server.info(`Port ${st.port} is forwarded on your router${st.router ? ` (${st.router})` : ''}.`);
+    if (st.state === 'failed' && lastFwState !== 'failed') server.info(`Couldn't forward port ${st.port}: ${st.error}`);
+    lastFwState = st.state;
   },
 });
 
@@ -83,7 +89,7 @@ server.on('state', (st) => {
   // Deferred a tick, because the crash handler schedules its restart just after announcing "stopped".
   if (st.state === 'stopped') {
     setTimeout(() => {
-      if (server.state === 'stopped' && !server.restartTimer) forwarder.close();
+      if (server.state === 'stopped' && !server.restartTimer && sleepState === 'off') forwarder.close();
     }, 0);
   }
 });
@@ -159,7 +165,7 @@ async function shutdown() {
   send('app:quitting');
   if (server.state !== 'stopped' || server.restartTimer) await server.stop();
   await Promise.race([
-    Promise.all([forwarder.close(), playit.stop(), discord.disconnect(), remote.stop()]),
+    Promise.all([sleeper.stop(), forwarder.close(), playit.stop(), discord.disconnect(), remote.stop()]),
     new Promise((r) => setTimeout(r, 6000)),
   ]);
 }
@@ -191,7 +197,7 @@ function trayMenu() {
 function updateTray() {
   if (!tray) return;
   const n = server.players.size;
-  const label = { running: `Online · ${n} player${n === 1 ? '' : 's'}`, starting: 'Starting…', stopping: 'Stopping…', stopped: 'Offline' }[server.state];
+  const label = { running: `Online · ${n} player${n === 1 ? '' : 's'}`, starting: 'Starting…', stopping: 'Stopping…', stopped: sleepState === 'asleep' ? 'Asleep (wakes when someone joins)' : 'Offline' }[server.state];
   tray.setToolTip(`Spawnpoint · ${label}`);
   tray.setContextMenu(trayMenu());
 }
@@ -214,6 +220,7 @@ function applyLoginItem() {
 async function startServerSafely() {
   if (busy) throw new Error(`Please wait for the current ${busy} to finish`);
   if (server.state !== 'stopped') return;
+  if (sleepState !== 'off') await endSleep({ keepPort: true }); // free the port for the real server
   server.start(config.get());
 }
 
@@ -606,7 +613,7 @@ server.on('state', (st) => {
     } else if (was !== 'stopped') {
       setTimeout(() => {
         // Crashes are posted by explainCrash() once it knows why.
-        if (!server.lastExit?.crashed && !scheduledRestartInProgress) discord.notify('offline');
+        if (!server.lastExit?.crashed && !scheduledRestartInProgress && sleepState === 'off') discord.notify('offline');
       }, 0);
     }
   }
@@ -616,7 +623,7 @@ server.on('state', (st) => {
   }
   if (st.state === 'stopped') {
     setTimeout(() => {
-      if (server.state === 'stopped' && !server.restartTimer) playit.stop();
+      if (server.state === 'stopped' && !server.restartTimer && sleepState === 'off') playit.stop();
     }, 0);
   }
 });
@@ -638,6 +645,7 @@ const discord = new DiscordLink({
       players: [...server.players],
       maxPlayers: server.maxPlayers,
       title: (() => { const i = config.get().installed; return i ? `${i.type[0].toUpperCase() + i.type.slice(1)} ${i.mcVersion || ''}`.trim() : 'Minecraft server'; })(),
+      asleep: sleepState === 'asleep',
       address: friendAddress(),
     }),
     start: () => startServerSafely(),
@@ -926,6 +934,7 @@ const REMOTE_BLOCKED = new Map([
   ['backups:openFolder', 'Opening folders only works on the PC.'],
   ['mods:openFolder', 'Opening folders only works on the PC.'],
   ['firewall:fix', "Fixing the firewall needs someone at the PC to click Yes on Windows' permission prompt."],
+  ['sleep:firewallFix', "Fixing the firewall needs someone at the PC to click Yes on Windows' permission prompt."],
 ]);
 
 remote = new RemoteServer({
@@ -985,7 +994,7 @@ handle('remote:signOut', (id) => {
   return remoteStatus();
 });
 handle('remote:firewall', () => firewall.remoteStatus(process.execPath, config.get().remote.port));
-handle('remote:firewallFix', () => firewall.remoteFix(process.execPath, config.get().remote.port));
+handle('remote:firewallFix', () => firewall.remoteFix(process.execPath, config.get().remote.port, { serverPort: config.get().sleep.enabled ? serverPortNumber() : null }));
 
 
 // =====================================================================================
@@ -1163,3 +1172,281 @@ server.on('state', (st) => {
 setInterval(() => sessionLog.heartbeat(), 60000);
 app.on('before-quit', () => { sessionLog.closeAll(); });
 handle('players:stats', () => playerSummary(requireDir(), sessionLog, [...server.players]));
+
+
+// =====================================================================================
+// 1.8: sleep when empty, voice chat, live map, Discord chat bridge
+// =====================================================================================
+
+// ---------- sleep when empty ----------
+const sleeper = new WakeListener({
+  getInfo: () => {
+    const c = config.get();
+    let p = {};
+    try {
+      p = props.read(c.serverDir).values;
+    } catch { /* defaults */ }
+    return {
+      motd: p.motd,
+      maxPlayers: p['max-players'],
+      serverDir: c.serverDir,
+      allowed: (name) => {
+        try {
+          const lists = players.lists(c.serverDir);
+          const lower = name.toLowerCase();
+          if (lists.bans.some((b) => b.name?.toLowerCase() === lower)) return 'You are banned from this server.';
+          if (p['white-list'] === 'true' && !lists.whitelist.some((w) => w.name?.toLowerCase() === lower)) return "You're not on this server's whitelist.";
+        } catch { /* lists unreadable: let them wake it */ }
+        return true;
+      },
+    };
+  },
+});
+let emptySince = null;
+let sleepError = null;
+let lastWake = null;
+
+function sleepStatus() {
+  const s = config.get().sleep;
+  return { state: sleepState, enabled: !!s.enabled, minutes: s.minutes, emptySince, error: sleepError, lastWake, listening: sleeper.listening };
+}
+const sendSleep = () => send('sleep:status', sleepStatus());
+
+server.on('state', (st) => {
+  if (st.state === 'running' && !st.players.length) emptySince ||= Date.now();
+  else emptySince = null;
+});
+
+async function checkSleep() {
+  const s = config.get().sleep;
+  if (!s.enabled || sleepState !== 'off' || server.state !== 'running' || !emptySince || busy || scheduledRestartInProgress || server.restartTimer) return;
+  if (Date.now() - emptySince < Math.max(1, Number(s.minutes) || 15) * 60000) return;
+  await goToSleep();
+}
+setInterval(() => checkSleep().catch((e) => server.info(`Sleep: ${e.message}`)), 20000);
+
+async function goToSleep({ manual = false } = {}) {
+  const minutes = config.get().sleep.minutes;
+  sleepState = 'asleep';
+  sleepError = null;
+  sendSleep();
+  server.info(manual
+    ? 'Putting the server to sleep. It wakes up when someone tries to join.'
+    : `Nobody has been on for ${minutes} minute${minutes === 1 ? '' : 's'}, so the server is going to sleep. It wakes up when someone tries to join.`);
+  await server.stop();
+  if (sleepState !== 'asleep') return; // woken while stopping
+  try {
+    await sleeper.start(serverPortNumber());
+    discord.notify('sleep');
+    updateTray();
+  } catch (e) {
+    sleepError = e.message;
+    sleepState = 'off';
+    server.info(`Couldn't listen for players while asleep: ${e.message}`);
+  }
+  sendSleep();
+}
+
+async function endSleep({ keepPort = false } = {}) {
+  if (sleepState === 'off') return;
+  sleepState = 'off';
+  await sleeper.stop();
+  if (!keepPort && server.state === 'stopped') {
+    if (config.get().portForward.enabled) forwarder.close();
+    playit.stop();
+  }
+  sendSleep();
+  updateTray();
+}
+
+sleeper.on('wake', ({ name }) => {
+  if (sleepState !== 'asleep') return;
+  lastWake = { name, at: Date.now() };
+  server.info(`${name} tried to join, so the server is waking up…`);
+  discord.notify('wake', { name });
+  startServerSafely().catch((e) => server.info(`Couldn't wake the server: ${e.message}`)).finally(sendSleep);
+});
+
+handle('sleep:status', () => sleepStatus());
+handle('sleep:firewall', () => firewall.appPortStatus(process.execPath, serverPortNumber()));
+handle('sleep:firewallFix', async () => {
+  const c = config.get();
+  await firewall.appFix(process.execPath, { remotePort: c.remote.enabled ? c.remote.port : null, serverPort: serverPortNumber() });
+  return firewall.appPortStatus(process.execPath, serverPortNumber());
+});
+handle('sleep:set', async ({ enabled, minutes } = {}) => {
+  const patch = {};
+  if (enabled !== undefined) patch.enabled = !!enabled;
+  if (minutes !== undefined) {
+    const m = Math.round(Number(minutes));
+    if (!(m >= 1 && m <= 24 * 60)) throw new Error('Pick between 1 minute and 24 hours');
+    patch.minutes = m;
+  }
+  config.set({ sleep: patch });
+  if (patch.enabled === false) await endSleep();
+  sendSleep();
+  return sleepStatus();
+});
+handle('sleep:now', async () => {
+  if (server.state !== 'running') throw new Error('The server isn’t running');
+  if (server.players.size) throw new Error('People are playing right now');
+  await goToSleep({ manual: true });
+  return sleepStatus();
+});
+
+// ---------- voice chat & live map ----------
+const extraTunnels = { voice: null, map: null }; // playit.gg addresses, when playit is on
+
+async function modIndexFor(c = config.get()) {
+  const type = c.installed?.type;
+  return extras.supports(type) ? jarinfo.indexFolder(path.join(c.serverDir, mods.folderFor(type))) : {};
+}
+
+function probeHttp(url, ms = 1500) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), ms);
+  return fetch(url, { signal: ctrl.signal }).then((r) => r.status < 500, () => false).finally(() => clearTimeout(t));
+}
+
+/** Extra router ports for voice chat (UDP) and the map (TCP), while the server port is forwarded. */
+async function syncExtraPorts() {
+  const c = config.get();
+  if (!c.serverDir || !c.installed) return;
+  const idx = await modIndexFor(c);
+  const v = extras.voiceStatus(c.serverDir, c.installed.type, idx);
+  const m = extras.mapStatus(c.serverDir, c.installed.type, idx);
+  const list = [];
+  if (v.enabled && !v.sameAsGame) list.push({ port: v.port, proto: 'UDP', label: 'voice chat' });
+  if (m.enabled) list.push({ port: m.port, proto: 'TCP', label: 'live map' });
+  if (c.portForward.enabled) forwarder.setExtras(list);
+  if (c.playit.enabled) {
+    if (v.enabled && !v.sameAsGame) {
+      playit.ensurePortTunnel({ name: 'Voice chat (Spawnpoint)', proto: 'udp', localPort: v.port }).then((r) => {
+        extraTunnels.voice = r;
+        // Friends connect to voice chat through playit.gg too, so the mod has to tell them that address.
+        if (r.address && r.address !== v.voiceHost) {
+          extras.setVoice(c.serverDir, c.installed.type, { voiceHost: r.address });
+          if (server.state === 'running') server.info('Voice chat now uses your playit.gg address. Restart the server for it to take effect.');
+        }
+      }).catch((e) => { extraTunnels.voice = { error: e.message }; });
+    }
+    if (m.enabled) {
+      playit.ensurePortTunnel({ name: 'Live map (Spawnpoint)', proto: 'tcp', localPort: m.port })
+        .then((r) => { extraTunnels.map = r; }, (e) => { extraTunnels.map = { error: e.message }; });
+    }
+  }
+}
+server.on('state', (st) => {
+  if (st.state === 'starting') syncExtraPorts().catch(() => {});
+});
+
+// BlueMap won't draw anything until its texture download is accepted; do that for people who set the map up here.
+let mapAcceptedThisRun = false;
+server.on('state', (st) => { if (st.state === 'starting') mapAcceptedThisRun = false; });
+server.on('line', (l) => {
+  if (mapAcceptedThisRun || !extras.MAP_NEEDS_ACCEPT.test(l.text) || !config.get().extras.mapConsent) return;
+  const c = config.get();
+  mapAcceptedThisRun = true;
+  setTimeout(() => {
+    try {
+      if (extras.acceptMapDownload(c.serverDir, c.installed.type)) {
+        server.info("Live map: allowed BlueMap to download Minecraft's textures (covered by the Minecraft EULA you accepted). Reloading BlueMap…");
+        setTimeout(() => { try { server.send('bluemap reload', { silent: true }); } catch { /* stopped */ } }, 1500);
+      }
+    } catch (e) {
+      server.info(`Live map: couldn't finish BlueMap's setup: ${e.message}`);
+    }
+  }, 2000);
+});
+
+async function extrasStatus() {
+  const c = config.get();
+  if (!c.serverDir || !c.installed) return { supported: false, type: null };
+  const type = c.installed.type;
+  const idx = await modIndexFor(c);
+  const voice = extras.voiceStatus(c.serverDir, type, idx);
+  const map = extras.mapStatus(c.serverDir, type, idx);
+  const lan = (await localIPs())[0]?.address || null;
+  const fs0 = forwarder.status;
+  const pub = fs0.state === 'open' && !fs0.cgnat ? fs0.externalIp : null;
+  const fwd = (port, proto) => (fs0.extras || []).find((x) => x.port === port && x.proto === proto) || null;
+  const running = server.state === 'running';
+  map.reachable = map.enabled && running ? await probeHttp(`http://127.0.0.1:${map.port}/`) : false;
+  map.urls = {
+    local: `http://127.0.0.1:${map.port}`,
+    lan: lan ? `http://${lan}:${map.port}` : null,
+    public: pub && fwd(map.port, 'TCP')?.state === 'open' ? `http://${pub}:${map.port}` : null,
+    playit: extraTunnels.map?.address ? `http://${extraTunnels.map.address}` : null,
+  };
+  map.forward = fwd(map.port, 'TCP');
+  map.playitError = extraTunnels.map?.error || null;
+  voice.forward = fwd(voice.port, 'UDP');
+  voice.playit = extraTunnels.voice?.address || null;
+  voice.playitError = extraTunnels.voice?.error || null;
+  return {
+    supported: extras.supports(type),
+    type,
+    running,
+    voice,
+    map,
+    portForward: { enabled: c.portForward.enabled, state: fs0.state },
+    playit: { enabled: c.playit.enabled },
+    friendsPack: ['fabric', 'forge', 'neoforge'].includes(type),
+  };
+}
+
+handle('extras:status', () => extrasStatus());
+handle('extras:install', (kind) => withBusy('mod install', async () => {
+  const c = modCtx();
+  if (!extras.supports(c.type)) throw new Error('Voice chat and the live map need Fabric, Forge, NeoForge or Paper');
+  const what = kind === 'map' ? extras.MAP : extras.VOICE;
+  const project = await mods.api(`/project/${what.slug}`);
+  if (!project) throw new Error("Couldn't find it on Modrinth");
+  const r = await mods.install({ ...c, projectId: project.id, onProgress: modProgress, log: (l) => server.info(l) });
+  if (kind === 'map') {
+    config.set({ extras: { mapConsent: true } });
+    extras.acceptMapDownload(c.serverDir, c.type);
+  }
+  syncExtraPorts().catch(() => {});
+  return { installed: r, status: await extrasStatus() };
+}));
+handle('extras:setPort', async ({ kind, port }) => {
+  const c = modCtx();
+  port = Number(port);
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Pick a port between 1024 and 65535');
+  if (port === serverPortNumber() && kind === 'map') throw new Error("That's the Minecraft server's port");
+  if (port === config.get().remote.port) throw new Error('Remote access uses that port');
+  if (kind === 'map') extras.setMapPort(c.serverDir, c.type, port);
+  else extras.setVoice(c.serverDir, c.type, { port });
+  syncExtraPorts().catch(() => {});
+  return extrasStatus();
+});
+
+// ---------- Discord chat bridge ----------
+discord.on('chat', ({ name, text }) => {
+  if (server.state !== 'running') return;
+  const cmd = tellrawFor(name, text);
+  if (!cmd) return;
+  try {
+    server.send(cmd, { silent: true });
+    server.pushLine(`[Discord] ${name}: ${text.replace(/[\r\n]+/g, ' ')}`, 'info');
+  } catch { /* stopped meanwhile */ }
+});
+server.on('line', (l) => discord.relay(l.text));
+
+handle('discord:channels', () => discord.channels());
+handle('discord:bridge', async ({ enabled, channelId } = {}) => {
+  const before = config.get().discord.bridge;
+  const patch = {};
+  if (enabled !== undefined) patch.enabled = !!enabled;
+  if (channelId !== undefined) patch.channelId = channelId ? String(channelId) : null;
+  config.set({ discord: { bridge: patch } });
+  const after = config.get().discord.bridge;
+  if (after.enabled && !after.channelId) throw new Error('Pick a channel first');
+  // Reading Discord messages needs different permissions ("intents"), so reconnect when it's switched on or off.
+  const token = decryptToken();
+  if (token && before.enabled !== after.enabled && discord.bot.state !== 'off') await discord.connect(token).catch((e) => server.info(`Discord: ${e.message}`));
+  else if (after.enabled) discord.setBot({ bridge: { state: discord.bot.bridge?.state === 'error' ? 'error' : 'on', error: discord.bot.bridge?.error, channelId: after.channelId } });
+  else discord.setBot({ bridge: { state: 'off' } });
+  return discord.bot;
+});

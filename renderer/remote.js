@@ -288,5 +288,6 @@
     onDiscordBot: on('discord:bot'),
     onRemote: on('remote:status'),
     onCrash: on('server:crash'),
+    onSleep: on('sleep:status'),
   };
 })();

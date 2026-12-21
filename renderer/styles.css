@@ -443,3 +443,13 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 18px;
 .tabs.seg .tab { padding: 6px 12px; }
 .tag.pre-upgrade { background: rgba(96,165,250,.12); color: #93c5fd; }
 .card-h h3 svg { width: 16px; height: 16px; vertical-align: -3px; margin-right: 7px; color: var(--accent); }
+
+/* ---------- 1.8: extras ---------- */
+.dot.asleep { background: #a78bfa; box-shadow: 0 0 0 4px rgba(167,139,250,.16); }
+.chip.asleep { background: rgba(167,139,250,.14); color: #c4b5fd; border-color: transparent; }
+.ex-card .card-h { margin-bottom: 6px; }
+.ex-d { margin: 0 0 14px; color: var(--muted); font-size: 13px; line-height: 1.55; }
+.ex-card .switch { margin: 0; }
+.map-wrap { border-radius: 12px; overflow: hidden; border: 1px solid var(--border-2); background: #000; height: 420px; }
+.map-frame { width: 100%; height: 100%; border: 0; display: block; }
+.ra-url .btn.sm svg { margin: 0; }

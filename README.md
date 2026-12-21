@@ -25,6 +25,11 @@ Spawnpoint updates itself. It checks this repo's releases when it starts and eve
 - **Upgrade check:** in **Mods → Upgrade check**, pick a newer Minecraft version and see which mods or plugins already have a version for it. **Upgrade** backs up the world, switches the server, updates every mod that's ready and turns off the ones that aren't.
 - **Crash explainer:** when the server crashes, the dashboard says why in plain words (a missing mod, a mod made for another Minecraft version, a client-only mod, the wrong Java, out of memory, a port already in use…) with a button to fix it: install the missing mod, turn the broken one off, switch Java, and so on. Discord crash messages say why too.
 - **Player stats:** **Players → Stats** shows playtime, last seen, deaths, mob kills, blocks mined and distance for everyone who has played, with an activity chart. Lifetime numbers come from Minecraft's own stats files. `/playtime` in Discord shows the leaderboard.
+- **Extras page:**
+  - **Sleep when empty:** after a set time with nobody on, the server stops to free up the PC. While it sleeps, Spawnpoint answers on the Minecraft port: the server list shows it as asleep, and the moment someone tries to join it starts again (they rejoin a minute later). Whitelist and bans still apply. The router port and playit.gg tunnel stay open while it sleeps.
+  - **Live map:** one click installs BlueMap, accepts its texture download for you and shows the map right in Spawnpoint, with links for your Wi-Fi and (with port forwarding) for friends anywhere.
+  - **Voice chat:** one click installs Simple Voice Chat and opens its UDP port on your router too. It's included in the mod pack for friends.
+  - **Discord chat bridge:** Minecraft chat, joins, deaths and advancements go to a Discord channel, and messages there show up in game. Uses the bot from Settings → Discord (it needs **Message Content Intent** switched on in the Developer Portal; Spawnpoint explains if it's off).
 - **Performance:** live CPU, memory, TPS (server lag) and player charts for the last 15 minutes or hour.
 - **Settings:** a friendly editor for `server.properties`, plus RAM, Java, JVM flags (Aikar's) and auto-restart on crash.
 - **Backups:** one-click or scheduled zip backups of the world, safe while people are playing. Restore makes a backup of the current world first.

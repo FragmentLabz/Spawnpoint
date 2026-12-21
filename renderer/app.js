@@ -17,6 +17,11 @@ const ICONS = {
   trash: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
   download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
+  sparkles: '<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/>',
+  map: '<path d="M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z"/><path d="M15 5.764v15"/><path d="M9 3.236v15"/>',
+  mic: '<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/>',
+  moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+  message: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>',
   gift: '<rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7"/><path d="M7.5 8a2.5 2.5 0 0 1 0-5A4.8 8 0 0 1 12 8a4.8 8 0 0 1 4.5-5 2.5 2.5 0 0 1 0 5"/>',
   trophy: '<path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/>',
   alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
@@ -221,6 +226,7 @@ const PAGES = [
   { id: 'console', label: 'Console', icon: 'terminal' },
   { id: 'players', label: 'Players', icon: 'users' },
   { id: 'mods', label: 'Mods', icon: 'puzzle' },
+  { id: 'extras', label: 'Extras', icon: 'sparkles' },
   { id: 'performance', label: 'Performance', icon: 'activity' },
   { id: 'settings', label: 'Settings', icon: 'sliders' },
   { id: 'backups', label: 'Backups', icon: 'archive' },
@@ -232,13 +238,14 @@ const isStopped = () => S.status.state === 'stopped';
 function stateKey() {
   const st = S.status;
   if (st.state === 'stopped' && st.restartPending) return 'starting';
+  if (st.state === 'stopped' && S.sleep?.state === 'asleep') return 'asleep';
   if (st.state === 'stopped' && st.lastExit?.crashed) return 'crashed';
   return st.state;
 }
 function stateLabel() {
   const st = S.status;
   if (st.state === 'stopped' && st.restartPending) return 'Restarting soon';
-  return { running: 'Online', starting: 'Starting…', stopping: 'Stopping…', stopped: 'Offline', crashed: 'Crashed' }[stateKey()];
+  return { running: 'Online', starting: 'Starting…', stopping: 'Stopping…', stopped: 'Offline', crashed: 'Crashed', asleep: 'Asleep' }[stateKey()];
 }
 function serverTitle() {
   const i = installed();
@@ -280,6 +287,7 @@ function controlButtons(size = '') {
     case 'stopping':
       return `<button class="btn ${size}" data-act="kill">${icon('x')} Force stop</button>`;
     default:
+      if (S.sleep?.state === 'asleep') return `<button class="btn primary ${size}" data-act="start">${icon('play')} Wake up</button>`;
       return `<button class="btn primary ${size}" data-act="start" ${installed() ? '' : 'disabled'}>${icon('play')} Start server</button>`;
   }
 }
@@ -302,7 +310,7 @@ function renderNav() {
 function renderServerCard() {
   const el = $('#serverCard');
   const n = S.status.players?.length || 0;
-  const sub = isRunning() ? `${n} player${n === 1 ? '' : 's'} online` : stateLabel();
+  const sub = isRunning() ? `${n} player${n === 1 ? '' : 's'} online` : isAsleep() ? 'Asleep · wakes when someone joins' : stateLabel();
   el.innerHTML = `
     <div class="sc-row"><div class="dot ${stateKey()}"></div>
       <div class="grow"><div class="sc-name">${esc(serverTitle())}</div><div class="sc-sub">${esc(sub)}</div></div></div>
@@ -344,7 +352,7 @@ function renderPage() {
   $('#pageActions').innerHTML = '';
   view.className = 'view';
   view.onscroll = null;
-  ({ dashboard: renderDashboard, console: renderConsole, players: renderPlayers, mods: renderMods, performance: renderPerformance, settings: renderSettings, backups: renderBackups })[S.page](view);
+  ({ dashboard: renderDashboard, console: renderConsole, players: renderPlayers, mods: renderMods, extras: renderExtras, performance: renderPerformance, settings: renderSettings, backups: renderBackups })[S.page](view);
 }
 
 // ---------------------------------------------------------------- dashboard
@@ -2217,6 +2225,219 @@ async function renderPlayerStats(view, useCached = false) {
   $$('.st-row', view).forEach((tr) => (tr.onclick = () => { S.statsOpen = S.statsOpen === tr.dataset.p ? null : tr.dataset.p; renderPlayerStats(view, true); }));
 }
 
+// ---------------------------------------------------------------- 1.8: extras (sleep, live map, voice chat, chat bridge)
+const isAsleep = () => S.status.state === 'stopped' && S.sleep?.state === 'asleep';
+
+function extrasOpenUrl(port) {
+  // From another computer, the map is at the same address that computer used for Spawnpoint.
+  return REMOTE ? `http://${location.hostname}:${port}` : `http://127.0.0.1:${port}`;
+}
+
+function addrRow(label, url, kind = '') {
+  return url ? `<div class="ra-url"><span class="ra-tag ${kind}">${label}</span><span class="u grow sel">${esc(url)}</span>
+    <button class="btn sm" data-copy="${esc(url)}">${icon('copy')}</button></div>` : '';
+}
+
+function sleepCard(x) {
+  const s = S.sleep || { enabled: false, minutes: 15 };
+  const players = S.status.players?.length || 0;
+  let line = '';
+  if (isAsleep()) line = `<div class="pf-status" style="margin-top:14px;color:#c4b5fd"><span class="dot asleep"></span><span>Asleep. It wakes up when someone tries to join.</span><button class="btn sm primary" data-act="start" style="margin-left:auto">${icon('play')} Wake up now</button></div>`;
+  else if (s.enabled && isRunning() && !players && s.emptySince) {
+    const left = Math.max(0, s.minutes * 60000 - (Date.now() - s.emptySince));
+    line = `<div class="pf-status" style="margin-top:14px"><span class="dot"></span><span>Nobody's on. Going to sleep in about ${esc(fmtDuration(left) || 'a moment')}.</span><button class="btn sm" id="slNow" style="margin-left:auto">Sleep now</button></div>`;
+  } else if (s.enabled && isRunning()) line = `<div class="pf-status ok" style="margin-top:14px"><span class="dot running"></span><span>${players} playing, so it stays awake.</span></div>`;
+  else if (s.enabled) line = `<div class="pf-status" style="margin-top:14px"><span class="dot"></span><span>On. It only sleeps after the server has been running with nobody on.</span></div>`;
+  return `<div class="card span-6 ex-card">
+    <div class="card-h"><h3>${icon('moon')} Sleep when empty</h3>
+      <div class="right"><label class="switch"><input type="checkbox" id="slOn" ${s.enabled ? 'checked' : ''}/><span></span></label></div></div>
+    <p class="ex-d">When nobody has been on for a while, the server stops to free up this PC. Friends still see it in their server list (as asleep), and it starts again the moment someone tries to join. They rejoin a minute later.</p>
+    <div class="row" style="gap:10px"><span class="small muted">Sleep after</span>
+      <select class="input" id="slMin" style="width:140px">${[...new Set([5, 10, 15, 30, 60, 120, s.minutes])].sort((a, b) => a - b).map((m) => `<option value="${m}" ${m === s.minutes ? 'selected' : ''}>${m < 60 ? `${m} minute${m === 1 ? '' : 's'}` : `${m / 60} hour${m === 60 ? '' : 's'}`}</option>`).join('')}</select>
+      <span class="small muted">with nobody on</span></div>
+    ${line}
+    ${s.error ? `<div class="fw-line err" style="margin-top:12px">${icon('alert')}<span>${esc(s.error)}</span></div>` : ''}
+    ${s.enabled && S.info.platform === 'win32' && !REMOTE ? `<div id="slFw" style="margin-top:12px"></div>` : ''}
+  </div>`;
+}
+
+function bridgeCard() {
+  const bot = S.discordBot || { state: 'off' };
+  const br = bot.bridge || { state: 'off' };
+  const on = S.config.discord.bridge?.enabled;
+  const status = bot.state !== 'online' ? 'The Discord bot isn’t connected yet.'
+    : !on ? 'Off.' : br.state === 'error' ? (br.error === 'intent' ? 'Needs one more switch in Discord’s Developer Portal.' : esc(br.error || 'Something went wrong.')) : 'On.';
+  return `<div class="card span-6 ex-card">
+    <div class="card-h"><h3>${icon('message')} Discord chat bridge</h3></div>
+    <p class="ex-d">Minecraft chat, joins, deaths and advancements show up in a Discord channel, and messages in that channel show up in game.</p>
+    <div class="pf-status ${on && br.state === 'on' && bot.state === 'online' ? 'ok' : ''}"><span class="dot ${on && br.state === 'on' && bot.state === 'online' ? 'running' : br.state === 'error' && on ? 'crashed' : ''}"></span><span>${status}</span></div>
+    <div class="row" style="margin-top:14px"><button class="btn" id="toBridge">${icon('discord')} ${on ? 'Bridge settings' : 'Set it up'}</button></div>
+  </div>`;
+}
+
+function mapCard(x) {
+  const m = x.map;
+  let inner;
+  if (!x.supported) inner = `<div class="banner info" style="margin:0">${icon('info')}<div>The live map needs Fabric, Forge, NeoForge or Paper. <a id="exSwitch">Switch to Fabric</a> (your world is kept).</div></div>`;
+  else if (!m.installed) inner = `<div class="row"><button class="btn primary" data-exinstall="map">${icon('plus')} Add the live map</button><span class="small faint">Installs BlueMap from Modrinth</span></div>`;
+  else if (!m.enabled) inner = `<div class="banner warn" style="margin:0">${icon('alert')}<div>BlueMap is turned off in Mods.</div></div>`;
+  else if (!x.running) inner = `<div class="pf-status"><span class="dot"></span><span>${m.configured ? 'Start the server to see the map.' : 'Start the server once, and Spawnpoint finishes setting it up.'}</span></div>`;
+  else if (!m.reachable) inner = `<div class="pf-status"><span class="spinner"></span><span>BlueMap is getting ready. The first time it draws the whole world, which can take a few minutes. <a id="exRefresh">Check again</a></span></div>`;
+  else {
+    inner = `<div class="map-wrap"><iframe class="map-frame" src="${esc(extrasOpenUrl(m.port))}" title="Live map" loading="lazy"></iframe></div>
+      <div style="margin-top:14px">
+        ${addrRow(REMOTE ? 'This computer' : 'On this PC', extrasOpenUrl(m.port), 'lan')}
+        ${!REMOTE ? addrRow('Home Wi-Fi', m.urls.lan, 'lan') : ''}
+        ${addrRow('Friends anywhere', m.urls.public || m.urls.playit, 'tailscale')}
+      </div>
+      ${!m.urls.public && !m.urls.playit ? `<div class="hint" style="margin-top:10px">${x.portForward.enabled ? (m.forward?.state === 'failed' ? `Your router wouldn't open port ${m.port}: ${esc(m.forward.error || '')}` : 'Friends outside your Wi-Fi get a link once the server port is open on the router.') : 'For friends outside your Wi-Fi, turn on <b>Open port automatically</b> on the dashboard, or use playit.gg.'}${m.playitError ? ` playit.gg: ${esc(m.playitError)}` : ''}</div>` : ''}
+      <div class="row" style="margin-top:12px"><button class="btn sm" data-ext="${esc(extrasOpenUrl(m.port))}">${icon('external')} Open the map</button></div>`;
+  }
+  return `<div class="card span-12 ex-card">
+    <div class="card-h"><h3>${icon('map')} Live map</h3>${m.installed ? `<div class="right"><span class="sub">BlueMap · port ${esc(m.port)}</span></div>` : ''}</div>
+    <p class="ex-d">A 3D map of your world that anyone can open in a web browser, with players shown live. BlueMap downloads Minecraft's textures from Mojang the first time (covered by the Minecraft EULA you already accepted).</p>
+    ${inner}
+  </div>`;
+}
+
+function voiceCard(x) {
+  const v = x.voice;
+  let inner;
+  if (!x.supported) inner = `<div class="banner info" style="margin:0">${icon('info')}<div>Voice chat needs Fabric, Forge, NeoForge or Paper.</div></div>`;
+  else if (!v.installed) inner = `<div class="row"><button class="btn primary" data-exinstall="voice">${icon('plus')} Add voice chat</button><span class="small faint">Installs Simple Voice Chat from Modrinth</span></div>`;
+  else if (!v.enabled) inner = `<div class="banner warn" style="margin:0">${icon('alert')}<div>Simple Voice Chat is turned off in Mods.</div></div>`;
+  else {
+    const fwd = !x.portForward.enabled ? null : v.forward?.state === 'open' ? 'ok' : v.forward?.state === 'failed' ? 'failed' : 'pending';
+    inner = `
+      <div class="kv" style="margin-bottom:12px"><div>Voice port</div><div><span class="mono">${v.sameAsGame ? 'same as the game' : `${esc(v.port)} (UDP)`}</span>${v.configured ? '' : ' <span class="faint">· set up when the server first starts</span>'}</div>
+        <div>Friends at home</div><div>Works on your Wi-Fi straight away</div>
+        <div>Friends anywhere</div><div>${v.playit ? `Through playit.gg: <span class="mono sel">${esc(v.playit)}</span>`
+          : fwd === 'ok' ? `<span style="color:var(--accent)">Port ${esc(v.port)} is open on your router</span>`
+          : fwd === 'failed' ? `<span style="color:var(--danger)">Your router wouldn't open port ${esc(v.port)} (UDP)</span>`
+          : fwd === 'pending' ? 'Opens on your router while the server runs'
+          : 'Turn on <b>Open port automatically</b> on the dashboard, or forward UDP port ' + esc(v.port) + ' yourself'}</div></div>
+      ${v.playitError ? `<div class="hint">playit.gg: ${esc(v.playitError)}</div>` : ''}
+      <div class="row" style="gap:10px;flex-wrap:wrap">
+        <div class="row" style="gap:8px"><input class="input" type="number" id="vcPort" value="${esc(v.port)}" min="1024" max="65535" style="width:110px"/><button class="btn sm" id="vcPortSave">Change port</button></div>
+        ${x.friendsPack ? `<button class="btn sm" id="toFriends">${icon('gift')} It's in the mod pack for friends</button>` : ''}
+      </div>`;
+  }
+  return `<div class="card span-12 ex-card">
+    <div class="card-h"><h3>${icon('mic')} Voice chat</h3>${v.installed ? '<div class="right"><span class="sub">Simple Voice Chat</span></div>' : ''}</div>
+    <p class="ex-d">Talk to people near you in game, and hear them get quieter as they walk away. Everyone who wants to talk needs the Simple Voice Chat mod too${x.type === 'paper' ? ' (the Fabric or Forge version, in their launcher)' : ''}. Press <b>V</b> in game to set up your microphone.</p>
+    ${inner}
+  </div>`;
+}
+
+async function renderExtras(view) {
+  if (!installed()) return renderNeedsSetup(view);
+  if (!S.extras) view.innerHTML = '<div class="empty"><span class="spinner"></span></div>';
+  const x = await attempt(() => call('extras:status'));
+  if (S.page !== 'extras' || !x) return;
+  S.extras = x;
+  view.innerHTML = `<div class="grid dash">${sleepCard(x)}${bridgeCard()}${mapCard(x)}${voiceCard(x)}</div>`;
+  wireControls(view);
+  $$('[data-copy]', view).forEach((b) => (b.onclick = () => copy(b.dataset.copy)));
+  $('#slOn').onchange = async (e) => {
+    const r = await attempt(() => call('sleep:set', { enabled: e.target.checked }));
+    if (r) { S.sleep = r; toast(r.enabled ? `The server will sleep after ${r.minutes} minutes with nobody on` : 'Sleep turned off', 'ok', 3000); }
+    renderExtras(view);
+  };
+  $('#slMin').onchange = async (e) => { const r = await attempt(() => call('sleep:set', { minutes: +e.target.value })); if (r) S.sleep = r; renderExtras(view); };
+  if ($('#slNow')) $('#slNow').onclick = async (e) => { const r = await attempt(() => call('sleep:now'), e.currentTarget); if (r) S.sleep = r; };
+  if ($('#slFw')) drawSleepFirewall();
+  $('#toBridge').onclick = () => { S.settingsTab = 'discord'; go('settings'); };
+  if ($('#exSwitch')) $('#exSwitch').onclick = () => openWizard('new', true);
+  if ($('#exRefresh')) $('#exRefresh').onclick = () => renderExtras(view);
+  if ($('#toFriends')) $('#toFriends').onclick = () => { S.modsTab = 'friends'; go('mods'); };
+  $$('[data-exinstall]', view).forEach((b) => (b.onclick = async () => {
+    const r = await attempt(() => call('extras:install', b.dataset.exinstall), b);
+    if (!r) return;
+    S.mods = null;
+    S.modsChanged = true;
+    toast(`Installed ${r.installed.map((m) => m.title).join(', ')}. ${isStopped() ? 'Start the server to finish setting it up.' : 'Restart the server to load it.'}`, 'ok', 6000);
+    renderExtras(view);
+  }));
+  if ($('#vcPortSave')) $('#vcPortSave').onclick = async (e) => {
+    const r = await attempt(() => call('extras:setPort', { kind: 'voice', port: +$('#vcPort').value }), e.currentTarget);
+    if (r) { toast(isStopped() ? 'Voice port changed' : 'Voice port changed. Restart the server to use it.', 'ok'); renderExtras(view); }
+  };
+  // BlueMap takes a little while after the server starts; look again by itself.
+  if (x.map.enabled && x.running && !x.map.reachable) setTimeout(() => S.page === 'extras' && renderExtras(view), 8000);
+}
+
+async function drawSleepFirewall(force) {
+  const row = $('#slFw');
+  if (!row) return;
+  if (force || !S.sleepFw) {
+    row.innerHTML = '<div class="fw-line muted"><span class="spinner"></span><span>Checking Windows Firewall…</span></div>';
+    try { S.sleepFw = await call('sleep:firewall'); } catch (e) { S.sleepFw = { error: e.message }; }
+  }
+  const f = S.sleepFw;
+  if (!$('#slFw')) return;
+  const msg = f.error ? "Couldn't check Windows Firewall. If friends can't wake the server, allow Spawnpoint through it."
+    : f.state === 'ok' ? null
+    : f.state === 'blocked' ? '<b>Windows Firewall is blocking Spawnpoint</b>, so friends can’t wake the server.'
+    : 'While the server sleeps, Spawnpoint answers on its port. Allow it through Windows Firewall so friends can wake it.';
+  $('#slFw').innerHTML = !msg ? `<div class="fw-line ok">${icon('shieldCheck')}<span>Windows Firewall lets friends wake the server</span></div>`
+    : `<div class="fw-line ${f.state === 'blocked' ? 'err' : 'warn'}">${icon('alert')}<span>${msg}</span><button class="btn sm" id="slFwFix">Allow</button></div>`;
+  const b = $('#slFwFix');
+  if (b) b.onclick = async () => {
+    b.disabled = true;
+    b.innerHTML = '<span class="spinner"></span>';
+    try { S.sleepFw = await call('sleep:firewallFix'); toast('Done', 'ok'); } catch (e) { toast(e.message, 'err', 7000); }
+    drawSleepFirewall();
+  };
+}
+
+/** The chat bridge section of Settings → Discord. */
+function bridgeSettings(bot) {
+  const b = S.config.discord.bridge || {};
+  const br = bot.bridge || {};
+  if (bot.state !== 'online') return `<div class="card"><div class="muted small">Connect the bot above first. The chat bridge uses it.</div></div>`;
+  const portal = bot.appId ? `https://discord.com/developers/applications/${bot.appId}/bot` : 'https://discord.com/developers/applications';
+  return `<div class="card">
+    <label class="row" style="gap:12px;cursor:pointer"><span class="switch"><input type="checkbox" id="brOn" ${b.enabled ? 'checked' : ''}/><span></span></span>
+      <div class="grow"><div style="font-weight:600">Link Minecraft chat with a Discord channel</div>
+        <div class="hint">Chat, joins, deaths and advancements go to the channel. What people write in the channel shows up in game as <span class="mono">[Discord] name: message</span>.</div></div></label>
+    <div class="row" style="margin-top:14px;gap:10px"><div class="field" style="margin:0;width:340px"><label>Channel</label>
+      <select class="input" id="brChan"><option value="">Loading channels…</option></select></div></div>
+    ${b.enabled && br.error === 'intent' ? `<div class="banner warn" style="margin:14px 0 0">${icon('alert')}<div class="grow">Discord needs one more switch before the bot can read the channel:
+      <ol class="steps-list" style="margin:8px 0 0"><li>Open your bot in the <a data-ext="${esc(portal)}">Developer Portal</a> (Bot page).</li><li>Under <b>Privileged Gateway Intents</b>, turn on <b>Message Content Intent</b> and click <b>Save Changes</b>.</li><li>Come back and press <b>Try again</b>.</li></ol>
+      <div style="margin-top:8px"><button class="btn sm" id="brRetry">Try again</button></div></div></div>` : ''}
+    ${b.enabled && br.state === 'error' && br.error !== 'intent' ? `<div class="banner err" style="margin:14px 0 0">${icon('alert')}<div>${esc(br.error || 'The bridge stopped working.')}</div></div>` : ''}
+    ${b.enabled && br.state === 'on' ? `<div class="pf-status ok" style="margin-top:14px"><span class="dot running"></span><span>Bridge is on.</span></div>` : ''}
+  </div>`;
+}
+
+async function wireBridgeSettings(body) {
+  const sel = $('#brChan', body);
+  if (!sel) return;
+  const chans = await call('discord:channels').catch(() => []);
+  if (!sel.isConnected) return;
+  const cur = S.config.discord.bridge?.channelId;
+  sel.innerHTML = chans.length
+    ? `<option value="">Choose a channel…</option>${chans.map((c) => `<option value="${esc(c.id)}" ${c.id === cur ? 'selected' : ''}>#${esc(c.name)} · ${esc(c.guild)}</option>`).join('')}`
+    : '<option value="">No channels yet. Invite the bot to your Discord first.</option>';
+  const apply = async (patch) => {
+    const bot = await attempt(() => call('discord:bridge', patch));
+    S.config = await call('config:get');
+    if (bot) S.discordBot = bot;
+    renderDiscordTab(body);
+  };
+  sel.onchange = () => apply({ channelId: sel.value || null });
+  $('#brOn', body).onchange = (e) => {
+    if (e.target.checked && !sel.value) { e.target.checked = false; return toast('Choose a channel first', 'err'); }
+    apply({ enabled: e.target.checked, channelId: sel.value || null });
+  };
+  const retry = $('#brRetry', body);
+  if (retry) retry.onclick = async () => {
+    retry.innerHTML = '<span class="spinner"></span> Reconnecting…';
+    await attempt(() => call('discord:bridge', { enabled: false }));
+    await apply({ enabled: true });
+  };
+}
+
 // ---------------------------------------------------------------- settings: remote access
 const RA_KIND = { lan: 'Home network', tailscale: 'Tailscale · from anywhere', other: 'Other network' };
 
@@ -2421,7 +2642,10 @@ function renderDiscordTab(body) {
         <div class="row"><input class="input mono" type="password" id="dcToken" placeholder="${d.hasBotToken ? 'Saved token (leave empty to reuse it)' : 'Bot token'}" autocomplete="off" spellcheck="false"/>
           <button class="btn primary" id="dcConnect">Connect</button></div>
         <div class="hint" style="margin-top:6px">The token is stored encrypted on this PC and never leaves it except to log in to Discord.</div>`}
-    </div>`;
+    </div>
+
+    <div class="section-title">Chat bridge</div>
+    ${bridgeSettings(bot)}`;
   const hook = $('#dcHook');
   $('#dcTest').onclick = (e) => attempt(async () => { await call('discord:testWebhook', hook.value.trim()); toast('Sent a test message to Discord', 'ok'); }, e.currentTarget);
   $('#dcSave').onclick = async (e) => {
@@ -2446,6 +2670,7 @@ function renderDiscordTab(body) {
   };
   if ($('#dcOff')) $('#dcOff').onclick = async () => { S.discordBot = await call('discord:disconnect', false); S.config = await call('config:get'); renderDiscordTab(body); };
   if ($('#dcForget')) $('#dcForget').onclick = async () => { S.discordBot = await call('discord:disconnect', true); S.config = await call('config:get'); renderDiscordTab(body); };
+  wireBridgeSettings(body);
 }
 
 // ---------------------------------------------------------------- boot
@@ -2542,6 +2767,7 @@ async function boot() {
   S.playit = await call('playit:status').catch(() => null);
   S.discordBot = await call('discord:status').catch(() => ({ state: 'off' }));
   S.crash = await call('crash:last').catch(() => null);
+  S.sleep = await call('sleep:status').catch(() => null);
   call('perf:get').then((p) => (S.perf = p)).catch(() => {});
   S.info = info;
   S.config = config;
@@ -2566,6 +2792,12 @@ async function boot() {
 
   });
   window.sp.onProgress((p) => { S.progress = p; renderTask(); });
+  window.sp.onSleep?.((s) => {
+    S.sleep = s;
+    renderServerCard();
+    if (S.page === 'dashboard') renderPage();
+    else if (S.page === 'extras' && !$('#slMin:focus')) renderPage();
+  });
   window.sp.onCrash?.((c) => {
     const isNew = c && (!S.crash || S.crash.at !== c.at);
     S.crash = c;
@@ -2575,7 +2807,7 @@ async function boot() {
   });
   window.sp.onUpdate((u) => { S.update = u; renderUpdate(); });
   window.sp.onPlayit((p) => { S.playit = { ...p, enabled: S.playit?.enabled ?? S.config.playit?.enabled }; if (S.page === 'dashboard') rerenderPlayit(); });
-  window.sp.onDiscordBot((b) => { S.discordBot = b; if (S.page === 'settings' && S.settingsTab === 'discord' && !$('#dcToken:focus')) renderPage(); });
+  window.sp.onDiscordBot((b) => { S.discordBot = b; if (S.page === 'settings' && S.settingsTab === 'discord' && !$('#dcToken:focus') && !$('#brChan:focus')) renderPage(); else if (S.page === 'extras') renderPage(); });
   window.sp.onPerf((smp) => {
     S.perf.samples = [...(S.perf.samples || []), smp].slice(-720);
     if (S.page === 'performance') { $('#perfTiles').innerHTML = perfTiles(); drawPerfCharts(); }

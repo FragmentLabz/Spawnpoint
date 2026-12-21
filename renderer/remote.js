@@ -287,5 +287,6 @@
     onPlayit: on('playit:status'),
     onDiscordBot: on('discord:bot'),
     onRemote: on('remote:status'),
+    onCrash: on('server:crash'),
   };
 })();

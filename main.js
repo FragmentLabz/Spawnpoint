@@ -26,6 +26,10 @@ const { PerfMonitor } = require('./lib/perf');
 const { Playit } = require('./lib/playit');
 const { DiscordLink } = require('./lib/discord');
 const { RemoteServer, isRemoteCall, remoteContext, hashPassword, remoteUrls } = require('./lib/remote');
+const crash = require('./lib/crash');
+const jarinfo = require('./lib/jarinfo');
+const friendspack = require('./lib/friendspack');
+const { SessionLog, summary: playerSummary } = require('./lib/playerstats');
 
 if (!app.requestSingleInstanceLock()) app.quit();
 
@@ -601,8 +605,8 @@ server.on('state', (st) => {
       discord.notify('online', { address: friendAddress(), version: `${i.type || ''} ${i.mcVersion || ''}`.trim() });
     } else if (was !== 'stopped') {
       setTimeout(() => {
-        if (server.lastExit?.crashed) discord.notify('crash', { restarting: !!server.restartTimer });
-        else if (!scheduledRestartInProgress) discord.notify('offline');
+        // Crashes are posted by explainCrash() once it knows why.
+        if (!server.lastExit?.crashed && !scheduledRestartInProgress) discord.notify('offline');
       }, 0);
     }
   }
@@ -640,6 +644,8 @@ const discord = new DiscordLink({
     stop: () => server.stop(),
     restart: () => server.restart(config.get()),
     whitelistAdd: (name) => players.act(requireDir(), server, { action: 'whitelist-add', name }),
+    friendsPack: () => buildFriendsPack(),
+    playtime: () => playerSummary(requireDir(), sessionLog, [...server.players]).players,
   },
 });
 discord.on('bot', (b) => send('discord:bot', b));
@@ -980,3 +986,180 @@ handle('remote:signOut', (id) => {
 });
 handle('remote:firewall', () => firewall.remoteStatus(process.execPath, config.get().remote.port));
 handle('remote:firewallFix', () => firewall.remoteFix(process.execPath, config.get().remote.port));
+
+
+// =====================================================================================
+// 1.7: crash explainer, mod pack for friends, upgrade checker, player stats
+// =====================================================================================
+
+// ---------- crash explainer ----------
+let runStartedAt = 0;
+let lastCrash = null;
+server.on('state', (st) => {
+  if (st.state === 'starting' && !runStartedAt) runStartedAt = Date.now();
+  if (st.state === 'running' && lastCrash && !lastCrash.recovered) {
+    lastCrash = { ...lastCrash, recovered: Date.now() };
+    send('server:crash', lastCrash);
+  }
+  if (st.state === 'stopped') setTimeout(() => { if (server.state === 'stopped') runStartedAt = 0; }, 0);
+});
+server.on('exit', (ex) => {
+  const since = runStartedAt || Date.now() - 10 * 60000;
+  if (!ex.crashed) return;
+  explainCrash(ex, since).catch((e) => {
+    console.error('Crash explainer:', e);
+    discord.notify('crash', { restarting: !!server.restartTimer });
+  });
+});
+
+async function explainCrash(ex, since) {
+  const c = config.get();
+  if (!c.serverDir) return discord.notify('crash', { restarting: !!server.restartTimer });
+  const type = c.installed?.type;
+  const modIndex = mods.supports(type) ? await jarinfo.indexFolder(path.join(c.serverDir, mods.folderFor(type))) : {};
+  const report = crash.latestCrashReport(c.serverDir, since);
+  const lines = server.lines.filter((l) => l.t >= since - 1000 && l.level !== 'command').map((l) => l.text);
+  const r = crash.analyze({ lines, crashReport: report?.text || null, mods: modIndex, type, mcVersion: c.installed?.mcVersion, exitCode: ex.code });
+  lastCrash = { ...r, at: ex.at || Date.now(), reportFile: report ? path.basename(report.file) : null, restarting: !!server.restartTimer, recovered: null };
+  send('server:crash', lastCrash);
+  server.info(`Why it stopped: ${r.title.replace(/\*\*/g, '')}`);
+  discord.notify('crash', { restarting: !!server.restartTimer, reason: r.title, detail: r.detail });
+}
+
+handle('crash:last', () => lastCrash);
+handle('crash:dismiss', () => {
+  lastCrash = null;
+  send('server:crash', null);
+});
+handle('crash:install', (modId) => withBusy('mod install', async () => {
+  const c = modCtx();
+  const proj = await mods.findProject(String(modId), c.type, c.mcVersion);
+  if (!proj) throw new Error(`Couldn't find ${crash.prettyId(String(modId))} on Modrinth. Search for it in Mods → Browse.`);
+  return mods.install({ ...c, projectId: proj.projectId, onProgress: modProgress, log: (l) => server.info(l) });
+}));
+
+// ---------- mod pack for friends ----------
+const friendsDir = path.join(app.getPath('userData'), 'friends-pack');
+let lastFriendsPack = null;
+
+function friendsPackName() {
+  const c = config.get();
+  if (c.friendsPack?.name) return c.friendsPack.name;
+  let motd = '';
+  try {
+    motd = (props.read(c.serverDir).values.motd || '').replace(/§./g, '').trim();
+  } catch { /* none */ }
+  return motd && motd !== 'A Minecraft Server' ? motd.slice(0, 40) : 'Server mods';
+}
+
+async function buildFriendsPack(name) {
+  const c = modCtx();
+  const loaderVersion = config.get().installed.loaderVersion;
+  const r = await friendspack.build({
+    ...c,
+    loaderVersion,
+    name: name || friendsPackName(),
+    outDir: friendsDir,
+    resolveLoader: async () => (await versions.loaders(c.type, c.mcVersion))[0]?.id || null,
+  });
+  lastFriendsPack = { ...r, builtAt: Date.now() };
+  return { ...lastFriendsPack, instructions: friendspack.instructions({ address: friendAddress(), name: r.name }) };
+}
+
+handle('friends:plan', async () => {
+  const c = modCtx();
+  const plan = await friendspack.plan(c);
+  return { ...plan, type: c.type, name: friendsPackName(), address: friendAddress(), last: lastFriendsPack, bot: discord.bot.state === 'online' };
+});
+handle('friends:build', (name) => withBusy('pack build', async () => {
+  if (name) config.set({ friendsPack: { name: String(name).slice(0, 60) } });
+  return buildFriendsPack(name);
+}));
+handle('friends:save', async () => {
+  if (!lastFriendsPack || !fs.existsSync(lastFriendsPack.file)) throw new Error('Make the pack first');
+  if (isRemoteCall()) return { url: remote.offerDownload(lastFriendsPack.file, lastFriendsPack.name) };
+  const r = await dialog.showSaveDialog(win, {
+    title: 'Save the mod pack for friends',
+    defaultPath: path.join(app.getPath('downloads'), lastFriendsPack.name),
+    filters: [{ name: 'Modrinth modpack', extensions: ['mrpack'] }],
+  });
+  if (r.canceled || !r.filePath) return null;
+  fs.copyFileSync(lastFriendsPack.file, r.filePath);
+  shell.showItemInFolder(r.filePath);
+  return { saved: r.filePath };
+});
+
+// ---------- upgrade checker ----------
+handle('upgrade:targets', async () => {
+  const i = config.get().installed;
+  if (!i) throw new Error('Set up a server first');
+  const list = await versions.list(i.type, { snapshots: false });
+  const newer = list.map((v) => v.id).filter((id) => /^\d+(\.\d+)+$/.test(id) && (!i.mcVersion || versions.compareVersions(id, i.mcVersion) > 0));
+  return { current: i.mcVersion, type: i.type, targets: newer.sort((a, b) => versions.compareVersions(b, a)).slice(0, 15) };
+});
+handle('upgrade:check', async (target) => {
+  const c = modCtx();
+  const items = mods.supports(c.type) ? await mods.checkUpgrade(c.serverDir, c.type, target) : [];
+  let loaderOk = true;
+  if (c.type === 'forge' || c.type === 'neoforge') loaderOk = (await versions.loaders(c.type, target).catch(() => [])).length > 0;
+  return { target, items, loaderOk, type: c.type };
+});
+handle('upgrade:run', ({ target, backup = true }) => withBusy('upgrade', async () => {
+  if (server.state !== 'stopped') throw new Error('Stop the server before upgrading');
+  const c = modCtx();
+  const dir = c.serverDir;
+  const log = (l) => server.info(l);
+  const plan = mods.supports(c.type) ? await mods.checkUpgrade(dir, c.type, target) : [];
+  if (backup && backups.worldDirs(dir).length) {
+    log('Backing up the world before upgrading…');
+    await backups.create({ serverDir: dir, backupDir: backupDir(), server, kind: 'pre-upgrade', onProgress: (got, total) => send('task:progress', { text: 'Backing up world', got, total }), log });
+    send('backups:changed');
+  }
+  let loaderVersion = null;
+  if (c.type === 'fabric') loaderVersion = config.get().installed.loaderVersion || (await versions.loaders('fabric', target))[0]?.id;
+  if (c.type === 'forge' || c.type === 'neoforge') {
+    loaderVersion = (await versions.loaders(c.type, target))[0]?.id;
+    if (!loaderVersion) throw new Error(`${c.type === 'forge' ? 'Forge' : 'NeoForge'} isn't out for Minecraft ${target} yet`);
+  }
+  log(`Upgrading the server to Minecraft ${target}…`);
+  const javaPath = await ensureJavaFor(target, log);
+  const result = await installer.install({ type: c.type, mcVersion: target, loaderVersion, dir, javaPath }, log, modProgress);
+  config.set({ installed: result, javaPath });
+  const updated = [];
+  const disabled = [];
+  const failed = [];
+  let n = 0;
+  for (const m of plan.filter((x) => x.enabled)) {
+    n++;
+    if (m.status === 'ready' && !m.same) {
+      modProgress({ text: `Updating ${m.title} (${n}/${plan.length})` });
+      try {
+        await mods.install({ serverDir: dir, type: c.type, mcVersion: target, projectId: m.projectId, versionId: m.versionId, onProgress: modProgress, log });
+        updated.push(m.title);
+      } catch (e) {
+        failed.push(`${m.title}: ${e.message}`);
+      }
+    } else if (m.status === 'missing') {
+      try {
+        mods.setEnabled(dir, c.type, m.file, false);
+        disabled.push(m.title);
+      } catch { /* already gone */ }
+    }
+  }
+  const unknown = plan.filter((x) => x.enabled && x.status === 'unknown').map((x) => x.title);
+  log(`Upgrade done: Minecraft ${target}. ${updated.length} updated, ${disabled.length} turned off${unknown.length ? `, ${unknown.length} not checked` : ''}.`);
+  return { target, updated, disabled, unknown, failed, config: redact(config.get()) };
+}));
+
+// ---------- player stats ----------
+const sessionLog = new SessionLog(path.join(app.getPath('userData'), 'player-sessions'));
+if (config.get().serverDir) sessionLog.use(config.get().serverDir);
+server.on('state', (st) => {
+  const dir = config.get().serverDir;
+  if (dir) sessionLog.use(dir);
+  if (st.state === 'running' || st.state === 'stopping') sessionLog.update(st.players);
+  else if (st.state === 'stopped') sessionLog.closeAll();
+});
+setInterval(() => sessionLog.heartbeat(), 60000);
+app.on('before-quit', () => { sessionLog.closeAll(); });
+handle('players:stats', () => playerSummary(requireDir(), sessionLog, [...server.players]));

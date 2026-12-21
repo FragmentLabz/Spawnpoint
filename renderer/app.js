@@ -17,6 +17,8 @@ const ICONS = {
   trash: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
   download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
+  gift: '<rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7"/><path d="M7.5 8a2.5 2.5 0 0 1 0-5A4.8 8 0 0 1 12 8a4.8 8 0 0 1 4.5-5 2.5 2.5 0 0 1 0 5"/>',
+  trophy: '<path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/>',
   alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
   info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
   x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
@@ -200,6 +202,8 @@ const S = {
   perf: { samples: [] },
   perfRange: 15,
   modsTab: 'installed',
+  playersTab: 'manage',
+  crash: null,
   mods: null, // installed list
   modUpdates: null,
   modSearch: { query: '', index: 'relevance', results: null, kind: 'mod' },
@@ -390,6 +394,7 @@ function renderDashboard(view) {
       </div>
       <div class="hero-actions">${controlButtons('lg')}</div>
     </div>
+    ${crashCard()}
 
     <div class="card span-12">
       <div class="card-h"><h3>Connect</h3><div class="right"><span class="sub">port ${esc(port)}</span></div></div>
@@ -459,6 +464,9 @@ function renderDashboard(view) {
   wirePortPanel(view);
   wireFirewall(view);
   wirePlayit(view);
+  wireCrash(view);
+  const cc = $('.crash-card', view);
+  if (cc) wireControls(cc);
   if (S.firewall === null && S.info.platform === 'win32') refreshFirewall();
   const next = $('#lanNext');
   if (next) next.onclick = async () => {
@@ -683,9 +691,12 @@ function renderConsole(view) {
 // ---------------------------------------------------------------- players
 async function renderPlayers(view) {
   if (!installed()) return renderNeedsSetup(view);
+  $('#pageActions').innerHTML = `<div class="tabs seg" style="margin:0"><button class="tab ${S.playersTab !== 'stats' ? 'active' : ''}" data-ptab="manage">${icon('users')} Manage</button><button class="tab ${S.playersTab === 'stats' ? 'active' : ''}" data-ptab="stats">${icon('trophy')} Stats</button></div>`;
+  $$('[data-ptab]').forEach((b) => (b.onclick = () => { S.playersTab = b.dataset.ptab; renderPage(); }));
+  if (S.playersTab === 'stats') return renderPlayerStats(view);
   view.innerHTML = '<div class="empty"><span class="spinner"></span></div>';
   const [lists, p] = await Promise.all([attempt(() => call('players:lists')), attempt(() => call('props:get'))]);
-  if (S.page !== 'players' || !lists) return;
+  if (S.page !== 'players' || S.playersTab === 'stats' || !lists) return;
   S.props = p || S.props;
   const wlOn = S.props?.values?.['white-list'] === 'true';
   const online = S.status.players || [];
@@ -898,6 +909,7 @@ async function renderLauncherTab(body) {
         <div class="mono small faint sel" style="margin-top:4px;word-break:break-all">${esc(c.serverDir)}</div></div></div>
       <div class="row" style="margin-top:14px;flex-wrap:wrap">
         <button class="btn" id="reinstall">${icon('download')} Change version or type</button>
+        ${i.type !== 'vanilla' ? `<button class="btn" id="toUpgrade">${icon('update')} Upgrade check</button>` : ''}
         <button class="btn" id="importOther">${icon('import')} Use a different folder</button>
         <button class="btn ghost pc-only" id="openDir">${icon('folder')} Open folder</button>
       </div>
@@ -926,6 +938,7 @@ async function renderLauncherTab(body) {
   rMax.oninput = sync;
   rMin.oninput = sync;
   let javaPath = c.javaPath;
+  if ($('#toUpgrade')) $('#toUpgrade').onclick = () => { S.modsTab = 'upgrade'; go('mods'); };
   $('#reinstall').onclick = () => openWizard('new', true);
   $('#importOther').onclick = () => openWizard('import', true);
   $('#openDir').onclick = () => attempt(() => call('shell:open', ''));
@@ -1051,7 +1064,7 @@ async function renderBackups(view) {
     <div class="card" style="padding:8px 8px 4px">
       ${data.items.length ? `<table class="table"><thead><tr><th>Backup</th><th>Type</th><th>Size</th><th></th></tr></thead><tbody>
         ${data.items.map((x) => `<tr><td><div style="font-weight:560">${fmtDate(x.mtime)}</div><div class="mono small faint">${esc(x.name)}</div></td>
-          <td><span class="tag ${x.kind}">${x.kind === 'pre-restore' ? 'Before restore' : x.kind === 'pre-reset' ? 'Before reset' : x.kind === 'auto' ? 'Automatic' : 'Manual'}</span></td>
+          <td><span class="tag ${x.kind}">${x.kind === 'pre-restore' ? 'Before restore' : x.kind === 'pre-reset' ? 'Before reset' : x.kind === 'pre-upgrade' ? 'Before upgrade' : x.kind === 'auto' ? 'Automatic' : 'Manual'}</span></td>
           <td class="muted">${fmtBytes(x.size)}</td>
           <td class="actions"><button class="btn sm" data-restore="${esc(x.name)}">${icon('undo')} Restore</button>
             <button class="btn sm ghost icon" data-del="${esc(x.name)}" title="Delete">${icon('trash')}</button></td></tr>`).join('')}
@@ -1650,7 +1663,9 @@ function renderMods(view) {
   const type = installed().type;
   const supported = type !== 'vanilla';
   const word = type === 'paper' ? 'plugin' : 'mod';
+  const friendsOk = ['fabric', 'forge', 'neoforge'].includes(type);
   if (!supported && S.modsTab !== 'packs') S.modsTab = 'packs';
+  if (S.modsTab === 'friends' && !friendsOk) S.modsTab = 'installed';
   $('#pageActions').innerHTML = supported ? `
     <button class="btn" id="modImport" title="A Modrinth .mrpack, or a server pack .zip from CurseForge, FTB or ATM">${icon('download')} Import modpack file</button>
     <button class="btn pc-only" id="modFolder">${icon('folder')} Open folder</button>` : `<button class="btn" id="modImport" title="A Modrinth .mrpack, or a server pack .zip from CurseForge, FTB or ATM">${icon('download')} Import modpack file</button>`;
@@ -1662,9 +1677,11 @@ function renderMods(view) {
         ${supported ? `<button class="tab ${S.modsTab === 'installed' ? 'active' : ''}" data-mtab="installed">Installed${S.mods ? ` (${S.mods.items.length})` : ''}</button>
         <button class="tab ${S.modsTab === 'browse' ? 'active' : ''}" data-mtab="browse">Browse ${word}s</button>` : ''}
         <button class="tab ${S.modsTab === 'packs' ? 'active' : ''}" data-mtab="packs">Modpacks</button>
+        ${friendsOk ? `<button class="tab ${S.modsTab === 'friends' ? 'active' : ''}" data-mtab="friends">${icon('gift')} For friends</button>` : ''}
+        ${supported ? `<button class="tab ${S.modsTab === 'upgrade' ? 'active' : ''}" data-mtab="upgrade">${icon('update')} Upgrade check</button>` : ''}
       </div>
       <div class="grow"></div>
-      <span class="small faint">${S.modsTab === 'packs' ? 'Modrinth · CurseForge server packs' : `from <a data-ext="https://modrinth.com">Modrinth</a> · for ${esc(TYPES[type].name)} ${esc(installed().mcVersion || '')}`}</span>
+      <span class="small faint">${S.modsTab === 'packs' ? 'Modrinth · CurseForge server packs' : S.modsTab === 'friends' || S.modsTab === 'upgrade' ? `${esc(TYPES[type].name)} ${esc(installed().mcVersion || '')}` : `from <a data-ext="https://modrinth.com">Modrinth</a> · for ${esc(TYPES[type].name)} ${esc(installed().mcVersion || '')}`}</span>
     </div>
     <div id="modBody"></div>`;
   $$('[data-mtab]', view).forEach((b) => (b.onclick = () => { S.modsTab = b.dataset.mtab; renderMods(view); }));
@@ -1678,6 +1695,8 @@ function renderMods(view) {
   const body = $('#modBody');
   if (S.modsTab === 'installed') renderInstalledMods(body, word);
   else if (S.modsTab === 'browse') renderModBrowse(body, word, 'mod');
+  else if (S.modsTab === 'friends') renderFriendsPack(body);
+  else if (S.modsTab === 'upgrade') renderUpgrade(body);
   else renderModBrowse(body, word, 'modpack');
 }
 
@@ -1892,6 +1911,310 @@ async function renderBackgroundTab(body) {
   $('#scOn').onchange = (e) => save({ schedule: { enabled: e.target.checked } });
   $('#scTime').onchange = (e) => /^\d{2}:\d{2}$/.test(e.target.value) && save({ schedule: { time: e.target.value } });
   $('#scBackup').onchange = (e) => save({ schedule: { backup: e.target.checked } });
+}
+
+// ---------------------------------------------------------------- 1.7: crash explainer
+/** Plain text from the main process with **bold** and `code` → safe HTML. */
+function md(s) {
+  return esc(s).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<span class="mono">$1</span>');
+}
+
+function crashCard() {
+  const c = S.crash;
+  if (!c) return '';
+  const when = fmtTime(c.at);
+  const sub = c.recovered ? `Crashed at ${when}, then started again` : S.status.restartPending ? `Crashed at ${when} · restarting automatically` : `Crashed at ${when}`;
+  const done = S.crashDone || {};
+  return `<div class="card span-12 crash-card ${c.recovered ? 'recovered' : ''}">
+    <div class="crash-h">
+      <div class="crash-ic">${icon('alert')}</div>
+      <div class="grow"><div class="crash-title">${esc(c.title)}</div><div class="crash-sub">${esc(sub)}${c.reportFile ? ` · crash report <span class="mono">${esc(c.reportFile)}</span>` : ''}</div></div>
+      <button class="btn sm ghost icon" id="crashX" title="Dismiss">${icon('x')}</button>
+    </div>
+    <div class="crash-detail">${md(c.detail)}</div>
+    ${c.actions.length ? `<div class="row crash-acts">${c.actions.map((a, n) => `<button class="btn sm ${n === 0 && !done[n] ? 'primary' : ''}" data-cact="${n}" ${done[n] ? 'disabled' : ''}>${done[n] ? icon('check') : ''}${esc(a.label)}</button>`).join('')}
+      ${Object.keys(done).length && isStopped() ? `<button class="btn sm" data-act="start">${icon('play')} Start the server</button>` : ''}</div>` : ''}
+    ${c.evidence?.length ? `<details class="crash-ev"><summary>What the log said</summary><pre class="mono">${c.evidence.map(esc).join('\n')}</pre></details>` : ''}
+  </div>`;
+}
+
+function wireCrash(root) {
+  const x = $('#crashX', root);
+  if (!x) return;
+  x.onclick = () => { S.crashDone = {}; call('crash:dismiss'); };
+  $$('[data-cact]', root).forEach((b) => (b.onclick = async () => {
+    const n = +b.dataset.cact;
+    const a = S.crash.actions[n];
+    const markDone = () => { S.crashDone = { ...(S.crashDone || {}), [n]: true }; if (S.page === 'dashboard') renderPage(); };
+    switch (a.kind) {
+      case 'install': {
+        const r = await attempt(() => call('crash:install', a.id), b);
+        if (r) { S.mods = null; toast(`Installed ${r.map((x) => x.title).join(', ')}`, 'ok'); markDone(); }
+        break;
+      }
+      case 'disable': {
+        const r = await attempt(() => call('mods:toggle', { file: a.file, enabled: false }), b);
+        if (r !== null) { S.mods = null; toast(`Turned off ${a.file}`, 'ok'); markDone(); }
+        break;
+      }
+      case 'java': {
+        const j = await attempt(() => call('java:install', a.major), b);
+        if (j) { S.config = await call('config:set', { javaPath: j.path }); toast(`Now using Java ${a.major}`, 'ok'); markDone(); }
+        break;
+      }
+      case 'updateMods': {
+        const r = await attempt(() => call('mods:updates'), b);
+        if (r) { S.modUpdates = r; S.modsTab = 'installed'; toast(r.length ? `${r.length} update${r.length === 1 ? '' : 's'} available` : 'Everything is already up to date', r.length ? 'ok' : 'info', 3000); go('mods'); }
+        break;
+      }
+      case 'ram': case 'launcher': case 'version': S.settingsTab = 'launcher'; go('settings'); break;
+      case 'props': S.settingsTab = 'props'; go('settings'); break;
+      case 'backups': go('backups'); break;
+      case 'mods': S.modsTab = 'installed'; go('mods'); break;
+      default: go('console');
+    }
+  }));
+}
+
+// ---------------------------------------------------------------- 1.7: mod pack for friends
+function fpResult(r) {
+  return `<div class="fp-done">${icon('check')}<div class="grow"><b>${esc(r.name)}</b> is ready<div class="small muted">${fmtBytes(r.size)} · ${r.counts.linked + r.counts.bundled} mod${r.counts.linked + r.counts.bundled === 1 ? '' : 's'}${r.builtAt ? ` · made ${esc(fmtTime(r.builtAt))}` : ''}</div></div>
+    <button class="btn sm primary" id="fpSave">${icon('download')} ${REMOTE ? 'Download' : 'Save file'}</button></div>`;
+}
+
+function saveDownload(url) {
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = '';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+async function renderFriendsPack(body) {
+  body.innerHTML = '<div class="empty"><span class="spinner"></span> Looking up your mods on Modrinth…</div>';
+  const p = await attempt(() => call('friends:plan'));
+  if (!p || !body.isConnected) return;
+  if (!p.supported) {
+    body.innerHTML = `<div class="card" style="max-width:640px"><div class="card-h"><h3>${icon('gift')} Nothing for friends to install</h3></div>
+      <p class="muted" style="margin:0;line-height:1.55">${p.type === 'paper' ? 'Paper plugins only run on the server, so friends join with plain Minecraft.' : "This server doesn't use mods, so friends join with plain Minecraft."}</p></div>`;
+    return;
+  }
+  const linked = p.items.filter((i) => i.status === 'linked');
+  const bundled = p.items.filter((i) => i.status === 'bundled');
+  const serverOnly = p.items.filter((i) => i.status === 'serverOnly');
+  const group = (title, sub, items) => (items.length ? `<div class="fp-group"><div class="fp-gh">${title} <span class="sub">${items.length}</span></div><div class="fp-sub">${sub}</div>
+    ${items.map((i) => `<div class="mod-row">${modIcon(i.iconUrl)}<div class="grow" style="min-width:0"><div class="mod-title">${esc(i.title)}</div><div class="mod-sub mono">${esc(i.file)}</div></div></div>`).join('')}</div>` : '');
+  const last = S.friendsPack || (p.last ? { ...p.last } : null);
+  body.innerHTML = `
+    ${p.offline ? `<div class="banner warn">${icon('alert')}<div>Couldn't reach Modrinth, so the pack can't be made right now. ${esc(p.offline)}</div></div>` : ''}
+    <div class="grid dash">
+      <div class="card span-7">
+        <div class="card-h"><h3>${icon('gift')} Mod pack for friends</h3></div>
+        <p class="muted" style="margin:0 0 16px;line-height:1.55">Everyone who joins needs the same mods as the server. Spawnpoint puts them in one small file: friends import it into the Modrinth App or Prism Launcher and can join straight away.</p>
+        <div class="field"><label>Pack name</label>
+          <div class="row"><input class="input" id="fpName" value="${esc(p.name)}" maxlength="60" spellcheck="false"/><button class="btn primary" id="fpBuild" ${p.offline || !p.items.length ? 'disabled' : ''}>${icon('gift')} ${last ? 'Make it again' : 'Make the pack'}</button></div></div>
+        <div id="fpResult" style="margin-top:14px">${last ? fpResult(last) : ''}</div>
+      </div>
+      <div class="card span-5">
+        <div class="card-h"><h3>How friends use it</h3></div>
+        <ol class="ra-steps">
+          <li>Install the <a data-ext="https://modrinth.com/app">Modrinth App</a> or <a data-ext="https://prismlauncher.org">Prism Launcher</a>.</li>
+          <li>Import the file: Modrinth App <b>+ → From file</b>, Prism <b>Add Instance → Import</b>.</li>
+          <li>Play it, then join${p.address ? ` <b class="mono sel">${esc(p.address)}</b>` : ' the server'}.</li>
+        </ol>
+        ${p.bot ? `<div class="banner ok" style="margin:14px 0 0">${icon('discord')}<div>Friends can also type <b>/modpack</b> in your Discord to get the file.</div></div>`
+          : `<div class="hint" style="margin-top:12px">Tip: with the Discord bot on (Settings → Discord), friends can type <b>/modpack</b> to get it themselves.</div>`}
+      </div>
+      <div class="card span-12">
+        <div class="card-h"><h3>What's in it</h3><span class="sub">${linked.length + bundled.length} of ${p.items.length} mods</span></div>
+        ${!p.items.length ? '<div class="empty">No mods are turned on.</div>' : ''}
+        ${group('In the pack', 'Friends download these from Modrinth when they import it.', linked)}
+        ${group('Copied into the pack', "Modrinth doesn't have these, so the files themselves go in the pack.", bundled)}
+        ${group('Left out', 'These only run on the server; friends don’t need them.', serverOnly)}
+      </div>
+    </div>`;
+  const wireSave = () => {
+    const s = $('#fpSave');
+    if (s) s.onclick = async () => {
+      const r = await attempt(() => call('friends:save'), s);
+      if (r?.url) saveDownload(r.url);
+      else if (r?.saved) toast('Saved. Send it to your friends.', 'ok');
+    };
+  };
+  wireSave();
+  $('#fpBuild').onclick = async (e) => {
+    const btn = e.currentTarget; // currentTarget is gone once the handler awaits
+    const r = await attempt(() => call('friends:build', $('#fpName').value.trim()), btn);
+    if (!r || !btn.isConnected) return;
+    S.friendsPack = r;
+    $('#fpResult').innerHTML = fpResult(r);
+    btn.innerHTML = `${icon('gift')} Make it again`;
+    wireSave();
+  };
+}
+
+// ---------------------------------------------------------------- 1.7: upgrade checker
+async function renderUpgrade(body) {
+  body.innerHTML = '<div class="empty"><span class="spinner"></span> Finding newer Minecraft versions…</div>';
+  const t = await attempt(() => call('upgrade:targets'));
+  if (!t || !body.isConnected) return;
+  if (!t.targets.length) {
+    body.innerHTML = `<div class="banner ok">${icon('check')}<div>You're on the newest Minecraft release for ${esc(TYPES[t.type].name)} (${esc(t.current || '?')}).</div></div>`;
+    return;
+  }
+  if (!t.targets.includes(S.upgradeTarget)) S.upgradeTarget = t.targets[0];
+  body.innerHTML = `<div class="card">
+    <div class="row" style="align-items:flex-end;gap:14px;flex-wrap:wrap">
+      <div class="field" style="width:220px;margin:0"><label>Check an upgrade from ${esc(t.current)} to</label>
+        <select class="input" id="upTarget">${t.targets.map((v) => `<option ${v === S.upgradeTarget ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></div>
+      <div class="grow small muted" style="padding-bottom:9px">Spawnpoint asks Modrinth which of your ${installed().type === 'paper' ? 'plugins' : 'mods'} already have a version for it.</div>
+    </div>
+    <div id="upBody" style="margin-top:16px"></div></div>`;
+  $('#upTarget').onchange = (e) => { S.upgradeTarget = e.target.value; check(); };
+  const word = installed().type === 'paper' ? 'plugin' : 'mod';
+  const check = async () => {
+    const target = S.upgradeTarget;
+    const ub = $('#upBody');
+    ub.innerHTML = `<div class="empty"><span class="spinner"></span> Checking your ${word}s for ${esc(target)}…</div>`;
+    const r = await attempt(() => call('upgrade:check', target));
+    if (!r || !ub.isConnected || target !== S.upgradeTarget) return;
+    const on = r.items.filter((i) => i.enabled);
+    const ready = on.filter((i) => i.status === 'ready');
+    const missing = on.filter((i) => i.status === 'missing');
+    const unknown = on.filter((i) => i.status === 'unknown');
+    let banner;
+    if (!r.loaderOk) banner = `<div class="banner err">${icon('alert')}<div>${esc(TYPES[r.type].name)} isn't out for Minecraft ${esc(target)} yet, so you can't upgrade to it.</div></div>`;
+    else if (!on.length) banner = `<div class="banner ok">${icon('check')}<div>No ${word}s to check. You can upgrade whenever you like.</div></div>`;
+    else if (!missing.length) banner = `<div class="banner ok">${icon('check')}<div><b>All ${ready.length} ${word}${ready.length === 1 ? '' : 's'}</b> ${ready.length === 1 ? 'has' : 'have'} a version for ${esc(target)}.${unknown.length ? ` ${unknown.length} couldn't be checked (not on Modrinth).` : ''}</div></div>`;
+    else banner = `<div class="banner warn">${icon('alert')}<div><b>${ready.length} of ${on.length}</b> ${word}s are ready for ${esc(target)}. Not yet: ${esc(missing.map((m) => m.title).join(', '))}. ${missing.length === 1 ? 'It' : 'They'} would be turned off, so you might want to wait.</div></div>`;
+    const badge = (i) => (i.status === 'ready' ? `<span class="up-st ready">${icon('check')} ${i.same ? 'Already works' : 'Ready'}</span>` : i.status === 'missing' ? '<span class="up-st missing">Not yet</span>' : '<span class="up-st unknown" title="Not on Modrinth, so Spawnpoint can’t tell">Can’t check</span>');
+    ub.innerHTML = `${banner}
+      ${r.items.map((i) => `<div class="mod-row ${i.enabled ? '' : 'off'}">${modIcon(i.iconUrl)}
+        <div class="grow" style="min-width:0"><div class="mod-title">${esc(i.title)}${i.enabled ? '' : ' <span class="tag">off</span>'}</div>
+          <div class="mod-sub">${i.from ? esc(i.from) : `<span class="mono">${esc(i.file)}</span>`}${i.status === 'ready' && !i.same ? ` → <b style="color:var(--text)">${esc(i.to)}</b>` : ''}</div></div>
+        ${badge(i)}</div>`).join('')}
+      <div class="up-foot">
+        <label class="row small muted" style="gap:8px;cursor:pointer"><input type="checkbox" id="upBackup" checked/> Back up the world first</label>
+        <div class="grow"></div>
+        ${!isStopped() ? '<span class="small muted">Stop the server to upgrade</span>' : ''}
+        <button class="btn primary" id="upGo" ${!isStopped() || !r.loaderOk ? 'disabled' : ''}>${icon('update')} Upgrade to ${esc(target)}</button>
+      </div>`;
+    $('#upGo').onclick = async (e) => {
+      const ok = await confirmBox({
+        title: `Upgrade to Minecraft ${target}?`,
+        body: `The server switches to ${esc(TYPES[r.type].name)} ${esc(target)}${ready.filter((x) => !x.same).length ? `, ${ready.filter((x) => !x.same).length} ${word}${ready.length === 1 ? '' : 's'} get updated` : ''}${missing.length ? `, and <b>${missing.length} ${word}${missing.length === 1 ? '' : 's'} get turned off</b> (${esc(missing.map((m) => m.title).join(', '))})` : ''}.${unknown.length ? ` ${unknown.length} that couldn't be checked stay as they are and might not work.` : ''}<br/><br/>A world opened in a newer Minecraft can't go back to an older one, so keep the backup.${r.type === 'fabric' || r.type === 'forge' || r.type === 'neoforge' ? ' Friends need the new versions too: make a new <b>mod pack for friends</b> afterwards.' : ''}`,
+        ok: `Upgrade to ${target}`,
+      });
+      if (!ok) return;
+      const res = await attempt(() => call('upgrade:run', { target, backup: $('#upBackup').checked }), e.currentTarget);
+      if (!res) return;
+      S.config = res.config;
+      S.mods = null;
+      S.modUpdates = [];
+      S.friendsPack = null;
+      toast(`Upgraded to Minecraft ${target}`, 'ok', 5000);
+      renderServerCard();
+      ub.innerHTML = `<div class="banner ok">${icon('check')}<div><b>Done: the server is now on ${esc(target)}.</b> ${res.updated.length} ${word}${res.updated.length === 1 ? '' : 's'} updated${res.disabled.length ? `, turned off: ${esc(res.disabled.join(', '))}` : ''}${res.failed.length ? `. Couldn't update: ${esc(res.failed.join('; '))}` : ''}. Start the server when you're ready.</div></div>`;
+    };
+  };
+  check();
+}
+
+// ---------------------------------------------------------------- 1.7: player stats
+const prettyId = (id) => String(id || '').replace(/^minecraft:/, '').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+const fmtHours = (ms) => (ms >= 3600000 ? `${(ms / 3600000).toFixed(ms >= 360000000 ? 0 : 1)} h` : ms >= 60000 ? `${Math.round(ms / 60000)} min` : ms > 0 ? '<1 min' : '–');
+const fmtCount = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n ?? '–'));
+
+function dayBars(days, { height = 70 } = {}) {
+  const max = Math.max(...days, 3600000); // at least an hour tall, so a few minutes doesn't fill the bar
+  const today = new Date();
+  return `<div class="bars" style="height:${height}px">${days.map((v, i) => {
+    const d = new Date(today.getTime() - (13 - i) * 86400000);
+    const label = d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+    return `<div class="bar" title="${esc(label)}: ${esc(fmtHours(v))}"><span style="height:${v ? Math.max(4, (v / max) * 100) : 0}%"></span></div>`;
+  }).join('')}</div><div class="bars-x"><span>2 weeks ago</span><span>today</span></div>`;
+}
+
+const STAT_COLS = [
+  ['name', 'Player', (p) => p.name.toLowerCase()],
+  ['playMs', 'Playtime', (p) => p.playMs],
+  ['lastSeen', 'Last seen', (p) => (p.online ? Infinity : p.lastSeen)],
+  ['deaths', 'Deaths', (p) => p.stats?.deaths ?? -1],
+  ['mobKills', 'Mob kills', (p) => p.stats?.mobKills ?? -1],
+  ['mined', 'Blocks mined', (p) => p.stats?.mined ?? -1],
+  ['distanceM', 'Distance', (p) => p.stats?.distanceM ?? -1],
+];
+
+async function renderPlayerStats(view, useCached = false) {
+  let d = useCached && S.statsData;
+  if (!d) {
+    if (!S.statsData) view.innerHTML = '<div class="empty"><span class="spinner"></span></div>';
+    d = await attempt(() => call('players:stats'));
+    if (S.page !== 'players' || S.playersTab !== 'stats' || !d) return;
+    S.statsData = d;
+  }
+  const sort = S.statsSort || { key: 'playMs', dir: -1 };
+  const col = STAT_COLS.find((c) => c[0] === sort.key) || STAT_COLS[1];
+  const list = [...d.players].sort((a, b) => { const x = col[2](a); const y = col[2](b); return (x > y ? 1 : x < y ? -1 : 0) * sort.dir; });
+  const head = (n) => `<img class="head" src="https://mc-heads.net/avatar/${encodeURIComponent(n)}/40" alt=""/>`;
+  const busiest = [...d.players].sort((a, b) => (b.weekMs || 0) - (a.weekMs || 0))[0];
+  const tile = (label, value, sub) => `<div class="card tile"><div class="tile-l">${label}</div><div class="tile-v">${value}</div><div class="tile-s">${sub}</div></div>`;
+  const cell = (p, key) => {
+    const s = p.stats;
+    switch (key) {
+      case 'playMs': return `<b>${esc(fmtHours(p.playMs))}</b>`;
+      case 'lastSeen': return p.online ? '<span class="chip running" style="font-size:11px">Online</span>' : p.lastSeen ? esc(timeAgo(p.lastSeen)) : '–';
+      case 'deaths': return s ? fmtCount(s.deaths) : '–';
+      case 'mobKills': return s ? fmtCount(s.mobKills) : '–';
+      case 'mined': return s ? fmtCount(s.mined) : '–';
+      case 'distanceM': return s ? (s.distanceM >= 1000 ? `${(s.distanceM / 1000).toFixed(s.distanceM >= 100000 ? 0 : 1)} km` : `${s.distanceM} m`) : '–';
+      default: return '';
+    }
+  };
+  const detail = (p) => {
+    const s = p.stats;
+    const facts = [
+      s?.topMined && ['Mined most', `${prettyId(s.topMined.id)} <span class="faint">× ${fmtCount(s.topMined.n)}</span>`],
+      s?.topKilled && ['Killed most', `${prettyId(s.topKilled.id)} <span class="faint">× ${fmtCount(s.topKilled.n)}</span>`],
+      s?.topKilledBy && ['Killed most by', `${prettyId(s.topKilledBy.id)} <span class="faint">× ${fmtCount(s.topKilledBy.n)}</span>`],
+      s && ['Jumps', fmtCount(s.jumps)],
+      s && ['Items crafted', fmtCount(s.crafted)],
+      p.sessions && ['Joined', `${p.sessions} time${p.sessions === 1 ? '' : 's'}`],
+      p.firstSeen && ['First seen by Spawnpoint', esc(fmtDate(p.firstSeen))],
+    ].filter(Boolean);
+    return `<tr class="st-detail"><td colspan="${STAT_COLS.length}"><div class="st-detail-in">
+      <div class="st-facts">${facts.map(([k, v]) => `<div><div class="tile-l">${k}</div><div>${v}</div></div>`).join('') || '<div class="muted">No stats saved for this player yet.</div>'}</div>
+      <div class="st-days"><div class="tile-l" style="margin-bottom:8px">Last 2 weeks</div>${dayBars(p.days.length ? p.days : new Array(14).fill(0), { height: 54 })}</div>
+    </div></td></tr>`;
+  };
+  view.innerHTML = `
+    <div class="tiles" style="margin-bottom:16px">
+      ${tile('Players', d.totals.players, 'have joined')}
+      ${tile('Total playtime', esc(fmtHours(d.totals.playMs)), 'everyone together')}
+      ${tile('This week', esc(fmtHours(d.totals.weekMs)), busiest?.weekMs ? `most: ${esc(busiest.name)}` : 'nobody yet')}
+      ${tile('Online now', (S.status.players || []).length, isRunning() ? `of ${S.status.maxPlayers || '?'}` : 'server offline')}
+    </div>
+    <div class="grid dash">
+      <div class="card span-12">
+        <div class="card-h"><h3>Activity</h3><span class="sub">hours played per day, last 2 weeks</span></div>
+        ${dayBars(d.totals.days)}
+      </div>
+      <div class="card span-12" style="padding:8px 8px 4px">
+        ${list.length ? `<table class="table st-table"><thead><tr>${STAT_COLS.map(([k, label]) => `<th data-sort="${k}" class="${sort.key === k ? 'sorted' : ''}">${label}${sort.key === k ? (sort.dir < 0 ? ' ↓' : ' ↑') : ''}</th>`).join('')}</tr></thead>
+          <tbody>${list.map((p) => `<tr class="st-row ${S.statsOpen === p.name ? 'open' : ''}" data-p="${esc(p.name)}">
+            <td><div class="row" style="gap:10px">${head(p.name)}<b style="font-weight:600">${esc(p.name)}</b>${p.online ? '<span class="dot running" style="width:7px;height:7px"></span>' : ''}</div></td>
+            ${STAT_COLS.slice(1).map(([k]) => `<td>${cell(p, k)}</td>`).join('')}</tr>${S.statsOpen === p.name ? detail(p) : ''}`).join('')}</tbody></table>`
+          : `<div class="empty" style="padding:40px">No stats yet. They show up once players have joined (Minecraft saves them every few minutes and when someone leaves).</div>`}
+      </div>
+    </div>
+    <div class="hint" style="margin-top:12px">Playtime, deaths, kills and blocks come from Minecraft's own stats, so they include time from before Spawnpoint. “Last seen” and the activity chart start from when Spawnpoint began tracking.${d.unnamed ? ` ${d.unnamed} player${d.unnamed === 1 ? ' has' : 's have'} stats but no known name.` : ''}</div>`;
+  $$('[data-sort]', view).forEach((th) => (th.onclick = () => {
+    const k = th.dataset.sort;
+    S.statsSort = { key: k, dir: sort.key === k ? -sort.dir : k === 'name' ? 1 : -1 };
+    renderPlayerStats(view, true);
+  }));
+  $$('.st-row', view).forEach((tr) => (tr.onclick = () => { S.statsOpen = S.statsOpen === tr.dataset.p ? null : tr.dataset.p; renderPlayerStats(view, true); }));
 }
 
 // ---------------------------------------------------------------- settings: remote access
@@ -2218,6 +2541,7 @@ async function boot() {
   S.update = update;
   S.playit = await call('playit:status').catch(() => null);
   S.discordBot = await call('discord:status').catch(() => ({ state: 'off' }));
+  S.crash = await call('crash:last').catch(() => null);
   call('perf:get').then((p) => (S.perf = p)).catch(() => {});
   S.info = info;
   S.config = config;
@@ -2239,9 +2563,16 @@ async function boot() {
     else if (S.page === 'players' && (changed || prev.players?.join() !== st2.players?.join())) renderPage();
     else if (S.page === 'console' && changed) $('#cmd') && ($('#cmd').placeholder = st2.state === 'stopped' ? 'Start the server to send commands' : 'Type a command, e.g. say Hello, time set day, gamemode creative Steve');
     if (changed && st2.state === 'running') refreshProps();
-    if (changed && st2.state === 'stopped' && st2.lastExit?.crashed && !st2.restartPending) toast('The server stopped unexpectedly. Check the console for the error.', 'err', 8000);
+
   });
   window.sp.onProgress((p) => { S.progress = p; renderTask(); });
+  window.sp.onCrash?.((c) => {
+    const isNew = c && (!S.crash || S.crash.at !== c.at);
+    S.crash = c;
+    if (isNew) S.crashDone = {};
+    if (isNew && !c.recovered && S.page !== 'dashboard') toast(`Server crashed: ${c.title}. See the dashboard.`, 'err', 9000);
+    if (S.page === 'dashboard') renderPage();
+  });
   window.sp.onUpdate((u) => { S.update = u; renderUpdate(); });
   window.sp.onPlayit((p) => { S.playit = { ...p, enabled: S.playit?.enabled ?? S.config.playit?.enabled }; if (S.page === 'dashboard') rerenderPlayit(); });
   window.sp.onDiscordBot((b) => { S.discordBot = b; if (S.page === 'settings' && S.settingsTab === 'discord' && !$('#dcToken:focus')) renderPage(); });

@@ -215,6 +215,7 @@ const S = {
   mods: null, // installed list
   modUpdates: null,
   modSearch: { query: '', index: 'relevance', results: null, kind: 'mod' },
+  packSource: 'modrinth', // Modpacks tab: 'modrinth' or 'ftb'
   modsChanged: false,
   props: null,
   settingsTab: 'server',
@@ -1718,8 +1719,8 @@ function renderMods(view) {
   if (!supported && S.modsTab !== 'packs') S.modsTab = 'packs';
   if (S.modsTab === 'friends' && !friendsOk) S.modsTab = 'installed';
   $('#pageActions').innerHTML = supported ? `
-    <button class="btn" id="modImport" title="A Modrinth .mrpack, or a server pack .zip from CurseForge, FTB or ATM">${icon('download')} Import modpack file</button>
-    <button class="btn pc-only" id="modFolder">${icon('folder')} Open folder</button>` : `<button class="btn" id="modImport" title="A Modrinth .mrpack, or a server pack .zip from CurseForge, FTB or ATM">${icon('download')} Import modpack file</button>`;
+    <button class="btn" id="modImport" title="A Modrinth .mrpack, or a server pack .zip from CurseForge or ATM">${icon('download')} Import modpack file</button>
+    <button class="btn pc-only" id="modFolder">${icon('folder')} Open folder</button>` : `<button class="btn" id="modImport" title="A Modrinth .mrpack, or a server pack .zip from CurseForge or ATM">${icon('download')} Import modpack file</button>`;
   view.innerHTML = `
     ${!supported ? `<div class="banner info">${icon('info')}<div>Vanilla servers can't load mods or plugins. Pick a <b>modpack</b> below to switch over automatically, or <a id="toFabric">switch to Fabric</a> (your world is kept) and add mods one by one.</div></div>` : ''}
     ${S.modsChanged && !isStopped() ? `<div class="banner warn">${icon('alert')}<div class="grow">Restart the server to load your ${word} changes.</div><button class="btn sm" id="modRestart">${icon('restart')} Restart now</button></div>` : ''}
@@ -1732,7 +1733,7 @@ function renderMods(view) {
         ${supported ? `<button class="tab ${S.modsTab === 'upgrade' ? 'active' : ''}" data-mtab="upgrade">${icon('update')} Upgrade check</button>` : ''}
       </div>
       <div class="grow"></div>
-      <span class="small faint">${S.modsTab === 'packs' ? 'Modrinth · CurseForge server packs' : S.modsTab === 'friends' || S.modsTab === 'upgrade' ? `${esc(TYPES[type].name)} ${esc(installed().mcVersion || '')}` : `from <a data-ext="https://modrinth.com">Modrinth</a> · for ${esc(TYPES[type].name)} ${esc(installed().mcVersion || '')}`}</span>
+      <span class="small faint">${S.modsTab === 'packs' ? 'Modrinth · FTB · CurseForge server packs' : S.modsTab === 'friends' || S.modsTab === 'upgrade' ? `${esc(TYPES[type].name)} ${esc(installed().mcVersion || '')}` : `from <a data-ext="https://modrinth.com">Modrinth</a> · for ${esc(TYPES[type].name)} ${esc(installed().mcVersion || '')}`}</span>
     </div>
     <div id="modBody"></div>`;
   $$('[data-mtab]', view).forEach((b) => (b.onclick = () => { S.modsTab = b.dataset.mtab; renderMods(view); }));
@@ -1814,26 +1815,44 @@ async function renderModBrowse(body, word, kind) {
   const cfCard = kind !== 'modpack' ? '' : `
     <div class="card cf-card">
       <div class="cf-logo">CF</div>
-      <div class="grow"><div style="font-weight:620">Got a pack from CurseForge, FTB or ATM?</div>
+      <div class="grow"><div style="font-weight:620">Got a pack from CurseForge or ATM?</div>
         <div class="hint" style="margin-top:3px">On the pack's CurseForge page open <b>Files</b>, click the version you want, and download the <b>Server Pack</b> (under Additional Files). Then import that .zip here. Spawnpoint sets up the right loader and version.</div></div>
       <div class="row" style="flex-shrink:0"><button class="btn sm ghost" data-ext="https://www.curseforge.com/minecraft/search?class=modpacks">${icon('external')} CurseForge</button>
         <button class="btn sm primary" id="cfImport">${icon('download')} Import server pack</button></div>
     </div>
-    <div class="section-title" style="margin-top:18px">Modrinth server modpacks</div>`;
+    <div class="tabs" style="margin:18px 0 14px">
+      <button class="tab ${S.packSource === 'modrinth' ? 'active' : ''}" data-psrc="modrinth">Modrinth</button>
+      <button class="tab ${S.packSource === 'ftb' ? 'active' : ''}" data-psrc="ftb">FTB</button>
+    </div>`;
+  const isFtb = kind === 'modpack' && S.packSource === 'ftb';
   body.innerHTML = cfCard + `
     <div class="row" style="margin-bottom:14px">
-      <div style="position:relative" class="grow"><input class="input" id="modQ" placeholder="Search ${kind === 'modpack' ? 'server modpacks' : `${word}s`}…" value="${esc(q.query)}" style="padding-left:34px"/>
+      <div style="position:relative" class="grow"><input class="input" id="modQ" placeholder="Search ${isFtb ? 'FTB packs' : kind === 'modpack' ? 'server modpacks' : `${word}s`}…" value="${esc(q.query)}" style="padding-left:34px"/>
         <span style="position:absolute;left:11px;top:10px;width:16px;height:16px;color:var(--faint)">${icon('search')}</span></div>
-      <select class="input" id="modSort" style="width:190px">${[['relevance', 'Most relevant'], ['downloads', 'Most downloaded'], ['updated', 'Recently updated'], ['newest', 'Newest']].map(([v, l]) => `<option value="${v}" ${q.index === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <select class="input" id="modSort" style="width:190px${isFtb ? ';display:none' : ''}">${[['relevance', 'Most relevant'], ['downloads', 'Most downloaded'], ['updated', 'Recently updated'], ['newest', 'Newest']].map(([v, l]) => `<option value="${v}" ${q.index === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
     </div>
     <div id="modResults"><div class="empty"><span class="spinner"></span></div></div>`;
   const run = async () => {
     const res = $('#modResults');
     if (!res) return;
-    const r = await call('mods:search', { query: q.query, index: q.index, kind }).catch((e) => ({ error: e.message }));
-    if (!res.isConnected) return;
+    const asked = q.query;
+    const r = await (isFtb ? call('ftb:search', asked) : call('mods:search', { query: asked, index: q.index, kind })).catch((e) => ({ error: e.message }));
+    if (!res.isConnected || asked !== q.query) return; // a newer search is on its way
     if (r.error) { res.innerHTML = `<div class="banner err">${icon('alert')}<div>${esc(r.error)}</div></div>`; return; }
     q.results = r;
+    if (isFtb) {
+      const mine = installed()?.pack?.source === 'ftb' ? installed().pack.packId : null;
+      res.innerHTML = r.hits.length ? `<div class="mod-grid">${r.hits.map((h) => `
+        <div class="card mod-card">
+          <div class="row" style="align-items:flex-start">${modIcon(h.iconUrl)}
+            <div class="grow" style="min-width:0"><div class="mod-title">${esc(h.title)}</div><div class="mod-sub">by ${esc(h.author)}</div></div></div>
+          <p class="mod-desc">${esc(h.description)}</p>
+          <div class="row"><span class="small faint grow">${esc(h.label)}</span>
+            <button class="btn sm primary" data-ftb="${esc(h.id)}">${icon('download')} ${h.id === mine ? 'Update or reinstall' : 'Install'}</button></div>
+        </div>`).join('')}</div>` : `<div class="empty" style="padding:40px">Nothing found${asked ? ` for “${esc(asked)}”` : ''}.</div>`;
+      $$('[data-ftb]', res).forEach((b) => (b.onclick = () => installPackFlow({ ftbId: Number(b.dataset.ftb) })));
+      return;
+    }
     if (!S.mods && kind === 'mod') await loadMods().catch(() => {});
     const have = new Set((S.mods?.items || []).map((m) => m.projectId).filter(Boolean));
     res.innerHTML = r.hits.length ? `<div class="mod-grid">${r.hits.map((h) => `
@@ -1854,6 +1873,7 @@ async function renderModBrowse(body, word, kind) {
     const f = await attempt(() => call('dialog:mrpack'));
     if (f) installPackFlow({ file: f });
   };
+  $$('[data-psrc]', body).forEach((b) => (b.onclick = () => { S.packSource = b.dataset.psrc; q.query = ''; renderModBrowse(body, word, kind); }));
   $('#modQ').oninput = (e) => { q.query = e.target.value; clearTimeout(modSearchTimer); modSearchTimer = setTimeout(run, 350); };
   $('#modSort').onchange = (e) => { q.index = e.target.value; run(); };
   if (kind !== 'modpack') $('#modQ').focus();
@@ -1896,6 +1916,7 @@ async function installPackFlow(src) {
       : `${i.name} uses ${i.loader || 'an unsupported loader'}, which Spawnpoint can't run yet.`, 'err', 9000);
   }
   if (!isStopped()) return toast('Stop the server before installing a modpack', 'err');
+  if (pack.kind === 'ftb') return installFtbFlow(pack);
   const needSwitch = !pack.matches;
   const files = i.serverFiles;
   const body = `<b>${esc(i.name)}</b> ${esc(i.version || '')} · ${typeName(i.loader)} ${esc(i.mcVersion)}${i.loaderVersion ? ` <span class="faint">(${esc(i.loaderVersion)})</span>` : ''}<br/>
@@ -1920,6 +1941,35 @@ async function installPackFlow(src) {
     renderAll();
   } catch (e) {
     toast(e.message, 'err', 8000);
+  }
+}
+
+async function installFtbFlow(pack) {
+  const i = pack.info;
+  const typeName = (t) => TYPES[t]?.name || t;
+  const tight = i.recommendedMB && pack.ramMB < i.recommendedMB;
+  const answer = await confirmBox({
+    title: `Install ${i.name}?`,
+    body: `<b>${esc(i.name)}</b> ${esc(i.version)} · ${esc(typeName(i.loader))} ${esc(i.mcVersion)}${i.serverFiles ? ` · ${i.serverFiles} mods` : ''}<br/><br/>
+      ${pack.matches ? '' : `Your server will switch from <b>${esc(typeName(pack.current?.type))} ${esc(pack.current?.mcVersion || '')}</b> to <b>${esc(typeName(i.loader))} ${esc(i.mcVersion)}</b>. `}Your current mods move to a backup folder, and the pack's configs replace any with the same name. Your server.properties is kept.<br/><br/>
+      ${pack.ramMB > S.config.ramMaxMB ? `Server memory goes up from ${fmtMB(S.config.ramMaxMB)} to <b>${fmtMB(pack.ramMB)}</b>. ` : ''}${tight ? `<span style="color:var(--warn)">FTB recommends ${fmtMB(i.recommendedMB)}, but this PC only has ${fmtMB(pack.totalMemMB)} in total, so it may struggle.</span> ` : ''}
+      Everyone joining needs <b>${esc(i.name)} ${esc(i.version)}</b> in their launcher, such as the FTB App. This is a big download, so it can take a while.
+      ${pack.hasWorld && pack.samePack ? '<br/><br/>Your world is kept. <b>Back it up first</b> in case the new version changes something.' : ''}`,
+    ok: 'Install',
+    ...(pack.hasWorld && !pack.samePack ? { checkbox: 'Start a new world. Recommended, because worlds from another pack often break. Your old one is kept in the server folder.', checked: true } : {}),
+  });
+  const ok = typeof answer === 'object' ? answer.ok : answer;
+  if (!ok) return;
+  try {
+    const r = await call('mods:installPack', { id: pack.id, freshWorld: typeof answer === 'object' && answer.checked });
+    S.config = r.config;
+    S.mods = null;
+    S.modUpdates = null;
+    S.modsTab = 'installed';
+    toast(`${r.name} installed. Start the server when you're ready. The first start can take several minutes.`, 'ok', 9000);
+    renderAll();
+  } catch (e) {
+    toast(e.message, 'err', 10000);
   }
 }
 

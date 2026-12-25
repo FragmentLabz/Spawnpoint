@@ -22,6 +22,7 @@ const { autoUpdater } = require('electron-updater');
 const firewall = require('./lib/firewall');
 const mods = require('./lib/mods');
 const serverpack = require('./lib/serverpack');
+const ftb = require('./lib/ftb');
 const { PerfMonitor } = require('./lib/perf');
 const { Playit } = require('./lib/playit');
 const { DiscordLink, tellrawFor } = require('./lib/discord');
@@ -850,7 +851,9 @@ handle('dialog:mrpack', async () => {
   });
   return r.canceled ? null : r.filePaths[0];
 });
-handle('mods:readPack', ({ file, projectId }) => withBusy('modpack download', async () => {
+handle('ftb:search', (query) => ftb.search(query));
+handle('mods:readPack', ({ file, projectId, ftbId }) => withBusy('modpack download', async () => {
+  if (ftbId) return readFtbPack(ftbId);
   try {
     return await readPackFile(file || (await mods.downloadModpack(projectId, modProgress)));
   } finally {
@@ -861,7 +864,7 @@ async function readPackFile(src) {
   if (/\.zip$/i.test(src)) return readServerPackFor(src);
   const pack = await mods.readPack(src);
   const id = Math.random().toString(36).slice(2);
-  for (const [k, v] of pendingPacks) { fs.rmSync(v.tmp, { recursive: true, force: true }); pendingPacks.delete(k); }
+  for (const [k, v] of pendingPacks) { if (v.tmp) fs.rmSync(v.tmp, { recursive: true, force: true }); pendingPacks.delete(k); }
   pendingPacks.set(id, pack);
   const i = config.get().installed;
   const loaderOk = ['fabric', 'forge', 'neoforge'].includes(pack.info.loader);
@@ -873,11 +876,83 @@ async function readPackFile(src) {
     current: i ? { type: i.type, mcVersion: i.mcVersion } : null,
   };
 }
+function serverWorldDir(dir) {
+  const level = props.read(dir).values['level-name'] || 'world';
+  const target = path.resolve(dir, level);
+  return target.startsWith(path.resolve(dir) + path.sep) ? target : path.join(dir, 'world');
+}
+async function readFtbPack(ftbId) {
+  modProgress({ text: 'Looking up the pack…' });
+  const pack = await ftb.readPack(ftbId);
+  const id = Math.random().toString(36).slice(2);
+  for (const [k, v] of pendingPacks) { if (v.tmp) fs.rmSync(v.tmp, { recursive: true, force: true }); pendingPacks.delete(k); }
+  pendingPacks.set(id, pack);
+  const c = config.get();
+  const i = c.installed;
+  const p = pack.info;
+  return {
+    id,
+    kind: 'ftb',
+    info: { name: p.name, version: p.version, mcVersion: p.mcVersion, loader: p.type, loaderVersion: p.loaderVersion, serverFiles: p.modCount, clientOnlyFiles: 0, recommendedMB: p.recommendedMB },
+    supported: ['fabric', 'forge', 'neoforge'].includes(p.type) && !!p.mcVersion,
+    matches: !!i && i.type === p.type && i.mcVersion === p.mcVersion,
+    current: i ? { type: i.type, mcVersion: i.mcVersion } : null,
+    samePack: i?.pack?.source === 'ftb' && i.pack.packId === pack.packId,
+    hasWorld: !!c.serverDir && fs.existsSync(serverWorldDir(c.serverDir)),
+    ramMB: ftbRam(p.recommendedMB),
+    totalMemMB: Math.floor(os.totalmem() / 1048576),
+  };
+}
+/** Raise the memory limit to what the pack asks for, leaving Windows at least 3 GB. Never lowers it. */
+function ftbRam(recommendedMB) {
+  const spare = Math.floor((os.totalmem() / 1048576 - 3072) / 512) * 512;
+  return Math.max(config.get().ramMaxMB, Math.min(recommendedMB || 0, spare));
+}
+async function installFtbPack(pending, freshWorld) {
+  const dir = requireDir();
+  const log = (l) => server.info(l);
+  const javaPath = await ensureJavaFor(pending.info.mcVersion, log);
+  const pack = await ftb.fetchFiles(pending, { log, onProgress: modProgress });
+  if (server.state !== 'stopped') {
+    fs.rmSync(pack.tmp, { recursive: true, force: true });
+    throw new Error('The server was started while the pack was downloading. Stop it and try again.');
+  }
+  const packProps = props.read(pack.root).values;
+  const world = serverWorldDir(dir);
+  let aside = null;
+  if (freshWorld && fs.existsSync(world)) {
+    aside = `${world}-before-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}`;
+    try {
+      fs.renameSync(world, aside);
+    } catch (e) {
+      fs.rmSync(pack.tmp, { recursive: true, force: true });
+      throw new Error(`Couldn't move your old world aside (${e.code || e.message}). Close anything using it and try again.`);
+    }
+    log(`Moved your old world to ${path.basename(aside)}.`);
+  }
+  let result;
+  try {
+    const dropped = ftb.removeDropped(dir, pack.root);
+    if (dropped) log(`Removed ${dropped} files the new version no longer uses.`);
+    result = await serverpack.installServerPack({ pack, serverDir: dir, javaPath, replaceMods: true, log, onProgress: modProgress });
+  } catch (e) {
+    if (aside && !fs.existsSync(world)) fs.renameSync(aside, world); // put the world back
+    fs.rmSync(pack.tmp, { recursive: true, force: true });
+    throw e;
+  }
+  // server.properties is kept, but some packs only work with their own world type.
+  const patch = {};
+  for (const k of ['allow-flight', ...(aside ? ['level-type', 'generator-settings'] : [])]) if (packProps[k] !== undefined) patch[k] = packProps[k];
+  if (props.read(dir).exists && Object.keys(patch).length) props.write(dir, patch);
+  result.pack = { name: pending.info.name, source: 'ftb', packId: pending.packId, versionId: pending.versionId, version: pending.info.version, at: Date.now() };
+  config.set({ installed: result, javaPath, ramMaxMB: ftbRam(pending.info.recommendedMB) });
+  return { files: pending.info.modCount, name: `${pending.info.name} ${pending.info.version}`, config: redact(config.get()) };
+}
 async function readServerPackFor(src) {
   modProgress({ text: 'Opening the server pack…' });
   const pack = await serverpack.readServerPack(src);
   const id = Math.random().toString(36).slice(2);
-  for (const [k, v] of pendingPacks) { fs.rmSync(v.tmp, { recursive: true, force: true }); pendingPacks.delete(k); }
+  for (const [k, v] of pendingPacks) { if (v.tmp) fs.rmSync(v.tmp, { recursive: true, force: true }); pendingPacks.delete(k); }
   pendingPacks.set(id, pack);
   const i = config.get().installed;
   const p = pack.info;
@@ -891,11 +966,12 @@ async function readServerPackFor(src) {
   };
 }
 
-handle('mods:installPack', ({ id, switchServer, replaceMods = true }) => withBusy('modpack install', async () => {
+handle('mods:installPack', ({ id, switchServer, replaceMods = true, freshWorld = false }) => withBusy('modpack install', async () => {
   const pack = pendingPacks.get(id);
   if (!pack) throw new Error('That modpack expired. Choose it again.');
   if (server.state !== 'stopped') throw new Error('Stop the server before installing a modpack');
   pendingPacks.delete(id);
+  if (pack.kind === 'ftb') return installFtbPack(pack, freshWorld);
   if (pack.kind === 'serverpack') {
     const dir = requireDir();
     const log = (l) => server.info(l);

@@ -59,16 +59,16 @@ const icon = (name, extra = '') =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ${extra}>${ICONS[name] || ''}</svg>`;
 
 const TYPES = {
-  vanilla: { name: 'Vanilla', icon: 'cube', color: '#4ade80', desc: 'The official server from Mojang. Pure Minecraft, no mods or plugins.', addons: null, snapshots: true },
-  paper: { name: 'Paper', icon: 'send', color: '#60a5fa', desc: 'Fast, optimised server that runs Bukkit and Spigot plugins.', addons: 'plugins' },
-  fabric: { name: 'Fabric', icon: 'layers', color: '#e5c497', desc: 'Lightweight mod loader. Great for performance mods and vanilla+ packs.', addons: 'mods', snapshots: true },
-  forge: { name: 'Forge', icon: 'hammer', color: '#f59e0b', desc: 'The classic mod loader, used by most older and big modpacks.', addons: 'mods' },
-  neoforge: { name: 'NeoForge', icon: 'flame', color: '#fb7185', desc: 'Modern fork of Forge that most new modpacks use.', addons: 'mods' },
+  vanilla: { name: 'Vanilla', icon: 'cube', desc: 'The official server from Mojang. Pure Minecraft, no mods or plugins.', addons: null, snapshots: true },
+  paper: { name: 'Paper', icon: 'send', desc: 'Fast, optimised server that runs Bukkit and Spigot plugins.', addons: 'plugins' },
+  fabric: { name: 'Fabric', icon: 'layers', desc: 'Lightweight mod loader. Great for performance mods and vanilla+ packs.', addons: 'mods', snapshots: true },
+  forge: { name: 'Forge', icon: 'hammer', desc: 'The classic mod loader, used by most older and big modpacks.', addons: 'mods' },
+  neoforge: { name: 'NeoForge', icon: 'flame', desc: 'Modern fork of Forge that most new modpacks use.', addons: 'mods' },
 };
 
 const typeTile = (type, cls = '', style = '') => {
   const t = TYPES[type] || TYPES.vanilla;
-  return `<div class="type-tile ${cls}" style="background:${t.color}1f;color:${t.color};${style}">${icon(t.icon)}</div>`;
+  return `<div class="type-tile ${cls}" style="${style}">${icon(t.icon)}</div>`;
 };
 
 // ---------------------------------------------------------------- helpers
@@ -229,12 +229,12 @@ const PAGES = [
   { id: 'dashboard', label: 'Dashboard', icon: 'grid' },
   { id: 'console', label: 'Console', icon: 'terminal' },
   { id: 'players', label: 'Players', icon: 'users' },
-  { id: 'mods', label: 'Mods', icon: 'puzzle' },
+  { id: 'mods', label: 'Mods', icon: 'puzzle', gap: true },
   { id: 'extras', label: 'Extras', icon: 'sparkles' },
   { id: 'files', label: 'Files', icon: 'folder' },
-  { id: 'performance', label: 'Performance', icon: 'activity' },
-  { id: 'settings', label: 'Settings', icon: 'sliders' },
+  { id: 'performance', label: 'Performance', icon: 'activity', gap: true },
   { id: 'backups', label: 'Backups', icon: 'archive' },
+  { id: 'settings', label: 'Settings', icon: 'sliders' },
 ];
 
 const installed = () => S.config?.installed;
@@ -307,7 +307,7 @@ function renderNav() {
   $('#nav').innerHTML = PAGES.map((p) => {
     if (p.id === 'mods') p = { ...p, label: installed()?.type === 'paper' ? 'Plugins' : 'Mods' };
     const count = p.id === 'players' && S.status.players?.length ? `<span class="count">${S.status.players.length}</span>` : '';
-    return `<button class="nav-item ${S.page === p.id ? 'active' : ''}" data-page="${p.id}">${icon(p.icon)}<span>${p.label}</span>${count}</button>`;
+    return `${p.gap ? '<div class="nav-gap"></div>' : ''}<button class="nav-item ${S.page === p.id ? 'active' : ''}" ${S.page === p.id ? 'aria-current="page"' : ''} data-page="${p.id}">${icon(p.icon)}<span>${p.label}</span>${count}</button>`;
   }).join('');
   $$('#nav [data-page]').forEach((b) => (b.onclick = () => go(b.dataset.page)));
   renderPhoneNav();
@@ -337,27 +337,24 @@ function openPhoneMore() {
   const root = $('#modalRoot');
   const rest = PAGES.filter((p) => !PHONE_TABS.includes(p.id));
   root.innerHTML = `<div class="modal-back sheet-back"><div class="sheet">
-    <div class="sheet-grab"></div>
-    <div class="sheet-server">${$('#serverCard').innerHTML}</div>
     <div class="sheet-pages">${rest.map((p) => `<button class="nav-item ${S.page === p.id ? 'active' : ''}" data-sheet="${p.id}">${icon(p.icon)}<span>${p.id === 'mods' && installed()?.type === 'paper' ? 'Plugins' : p.label}</span></button>`).join('')}</div>
     ${REMOTE ? `<div class="sheet-foot"><span class="small muted grow">Signed in to <b>${esc(window.sp.pcName || 'your PC')}</b></span><button class="btn sm ghost" id="sheetOut">Sign out</button></div>` : ''}
   </div></div>`;
   const close = () => (root.innerHTML = '');
   $('.sheet-back', root).onclick = (e) => e.target.classList.contains('sheet-back') && close();
   $$('[data-sheet]', root).forEach((b) => (b.onclick = () => { close(); go(b.dataset.sheet); }));
-  wireControls($('.sheet-server', root));
-  $$('.sheet-server [data-act]', root).forEach((b) => b.addEventListener('click', close));
   if ($('#sheetOut')) $('#sheetOut').onclick = () => window.sp.signOut();
 }
 
 function renderServerCard() {
   const el = $('#serverCard');
   const n = S.status.players?.length || 0;
-  const sub = isRunning() ? `${n} player${n === 1 ? '' : 's'} online` : isAsleep() ? 'Asleep · wakes when someone joins' : stateLabel();
+  const max = S.status.maxPlayers;
+  const sub = isRunning() ? `Online, ${n}${max ? ` of ${max}` : ''} playing` : isAsleep() ? 'Asleep until someone joins' : installed() ? stateLabel() : 'Set one up to get started';
   el.innerHTML = `
-    <div class="sc-row"><div class="dot ${stateKey()}"></div>
+    <div class="sc-id"><div class="dot ${stateKey()}"></div>
       <div class="grow"><div class="sc-name">${esc(serverTitle())}</div><div class="sc-sub">${esc(sub)}</div></div></div>
-    <div class="row">${controlButtons('sm block').replace(/class="btn /g, 'class="btn grow ')}</div>`;
+    <div class="sc-acts">${installed() ? controlButtons() : ''}</div>`;
   wireControls(el);
 }
 
@@ -394,21 +391,59 @@ function renderPage() {
   S.page = page.id;
   $('#pageTitle').textContent = page.id === 'mods' && installed()?.type === 'paper' ? 'Plugins' : page.label;
   $('#pageActions').innerHTML = '';
+  $('#pageHead').classList.toggle('quiet', page.id === 'dashboard');
   view.className = 'view';
   view.onscroll = null;
   ({ dashboard: renderDashboard, console: renderConsole, players: renderPlayers, mods: renderMods, extras: renderExtras, files: renderFiles, performance: renderPerformance, settings: renderSettings, backups: renderBackups })[S.page](view);
+}
+
+// ---------------------------------------------------------------- the platform
+let platSeen = new Set();
+/** The server drawn as a floor with one tile per player slot. Everyone online is a block standing on it. */
+function platformSVG({ slots, players, state }) {
+  const n = Math.max(4, Math.min(30, slots), Math.min(30, players.length));
+  const cols = Math.ceil(Math.sqrt(n));
+  const rows = Math.ceil(n / cols);
+  const X = 40, Y = 21, H = 40; // half a tile across, half a tile deep, block height
+  const at = (c, r) => [(c - r) * X, (c + r) * Y];
+  const poly = (cls, pts) => `<polygon class="${cls}" points="${pts.map((p) => p.map((v) => +v.toFixed(1)).join()).join(' ')}"/>`;
+  const box = (cx, cy, k, h, cls) => {
+    const x = X * k, y = Y * k;
+    return poly(`${cls}1`, [[cx - x, cy], [cx, cy + y], [cx, cy + y + h], [cx - x, cy + h]])
+      + poly(`${cls}2`, [[cx + x, cy], [cx, cy + y], [cx, cy + y + h], [cx + x, cy + h]])
+      + poly(`${cls}0`, [[cx, cy - y], [cx + x, cy], [cx, cy + y], [cx - x, cy]]);
+  };
+  const cells = [];
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) if (r * cols + c < n) cells.push({ c, r });
+  // People gather in the middle first.
+  const mid = [...cells].sort((a, b) => Math.hypot(a.c - (cols - 1) / 2, a.r - (rows - 1) / 2) - Math.hypot(b.c - (cols - 1) / 2, b.r - (rows - 1) / 2) || a.r - b.r || a.c - b.c);
+  players.slice(0, n).forEach((name, i) => { mid[i].name = name; });
+  const floor = cells.map(({ c, r }) => {
+    const [x, y] = at(c, r);
+    const sunk = state === 'crashed' && (c * 7 + r * 5) % 6 === 1 ? 16 : 0; // a few tiles give way
+    return `<g style="--i:${c + r}">${box(x, y + sunk, 0.93, 9, 't').replace('class="t0"', `class="t0" style="animation-delay:${(c + r) * 0.11}s"`)}</g>`;
+  }).join('');
+  const blocks = cells.filter((k) => k.name).map(({ c, r, name }) => {
+    const [x, y] = at(c, r);
+    const k = 0.66, w = X * k, d = Y * k, top = y - H;
+    const face = `<image class="head" href="https://mc-heads.net/avatar/${encodeURIComponent(name)}/56" width="1" height="1" preserveAspectRatio="none" transform="matrix(${w} ${d} 0 ${H} ${x - w} ${top})"/>`;
+    return `<g class="${platSeen.has(name) ? '' : 'drop'}"><title>${esc(name)}</title>${box(x, top, k, H, 'b')}${face}</g>`;
+  }).join('');
+  if (state !== 'stopped' || !players.length) platSeen = new Set(players);
+  const left = -(rows - 1) * X - X, width = (cols + rows) * X;
+  return `<svg viewBox="${left} ${-Y - H - 14} ${width} ${(cols + rows) * Y + H + 34}" role="img" aria-label="${players.length} of ${esc(slots)} player spots taken">${floor}${blocks}</svg>`;
 }
 
 // ---------------------------------------------------------------- dashboard
 function renderDashboard(view) {
   const i = installed();
   if (!i) {
-    view.innerHTML = `<div class="card" style="max-width:560px;margin:60px auto;text-align:center;padding:36px">
-      <img src="logo.svg" style="width:64px;height:64px" alt=""/>
-      <h2 style="margin:16px 0 6px">Set up your server</h2>
-      <p class="muted" style="margin:0 0 22px;line-height:1.5">Pick a server type and version, and Spawnpoint downloads and installs everything for you.</p>
-      <div class="row" style="justify-content:center"><button class="btn primary lg" id="dashSetup">${icon('plus')} New server</button>
-      <button class="btn lg" id="dashImport">${icon('import')} Use an existing folder</button></div></div>`;
+    view.innerHTML = `<div class="welcome"><div>
+      <h2>Set up your server</h2>
+      <p class="muted" style="margin:0 0 26px;max-width:44ch">Pick a server type and version, and Spawnpoint downloads and installs everything for you.</p>
+      <div class="row" style="flex-wrap:wrap"><button class="btn primary lg" id="dashSetup">${icon('plus')} New server</button>
+      <button class="btn lg" id="dashImport">${icon('import')} Use an existing folder</button></div></div>
+      <div class="plat">${platformSVG({ slots: 20, players: [], state: 'stopped' })}</div></div>`;
     $('#dashSetup').onclick = () => openWizard('new');
     $('#dashImport').onclick = () => openWizard('import');
     return;
@@ -422,7 +457,7 @@ function renderDashboard(view) {
   const port = serverPort();
   const motd = S.props?.values?.motd;
   const addonDir = t.addons;
-  const loader = i.loaderVersion ? `${t.name === 'Paper' ? 'build' : t.name} ${i.loaderVersion}` : '';
+  const loader = i.loaderVersion ? `${t.name === 'Paper' ? 'build' : 'loader'} ${i.loaderVersion}` : '';
   const lastBackup = S.config.lastBackupAt;
   const withPort = (ip) => `${ip}${port === '25565' ? '' : ':' + port}`;
   const lanAddr = lan ? withPort(lan.address) : '';
@@ -430,37 +465,41 @@ function renderDashboard(view) {
   const routerIp = S.port?.state === 'open' && S.port.externalIp && !S.port.cgnat ? S.port.externalIp : null;
   const pubIp = S.publicIp || routerIp;
   const pubAddr = pubIp ? withPort(pubIp) : '';
+  // The one address worth giving out: whichever reaches the most people right now.
+  const best = S.playit?.enabled && S.playit.address ? { addr: S.playit.address, who: 'Friends anywhere join at' }
+    : pubIp && (routerIp || S.portCheck?.result?.reachable) ? { addr: pubAddr, who: 'Friends anywhere join at' }
+    : lan ? { addr: lanAddr, who: 'People on your Wi-Fi join at' } : null;
 
   view.innerHTML = `
-  <div class="grid dash">
-    <div class="card hero span-12">
-      ${typeTile(i.type)}
-      <div class="grow">
-        <div class="hero-title">${esc(serverTitle())}</div>
-        <div class="hero-sub">
-          <span class="chip ${stateKey()}"><span class="dot ${stateKey()}" style="width:7px;height:7px;box-shadow:none"></span>${esc(stateLabel())}</span>
-          ${loader ? `<span>${esc(loader)}</span><span class="faint">·</span>` : ''}
-          ${motd ? `<span class="sel">${esc(motd.replace(/§./g, ''))}</span>` : ''}
-          ${st.startedAt && st.state !== 'stopped' ? `<span class="faint">·</span><span>up <span data-uptime>${fmtDuration(Date.now() - st.startedAt)}</span></span>` : ''}
-        </div>
+  <section class="hero">
+    <div>
+      <h2 class="hero-state ${stateLabel().length > 9 ? 'long' : ''}">${esc(stateLabel())}</h2>
+      <div class="hero-sub">
+        ${motd ? `<div class="motd sel">${esc(motd.replace(/§./g, ''))}</div>` : ''}
+        <div>${esc(serverTitle())}${loader ? `, ${esc(loader)}` : ''}${st.startedAt && st.state !== 'stopped' ? `, up <span data-uptime>${fmtDuration(Date.now() - st.startedAt)}</span>` : ''}</div>
       </div>
-      <div class="hero-actions">${controlButtons('lg')}</div>
+      ${best ? `<div class="join"><div class="join-l">${best.who}</div>
+        <div class="join-row"><div class="val"><span>${esc(best.addr)}</span></div><button class="btn primary" data-copy="${esc(best.addr)}">${icon('copy')} Copy</button></div></div>` : ''}
     </div>
+    <div class="plat ${stateKey()}">${platformSVG({ slots: +max || 20, players: isRunning() ? st.players || [] : [], state: stateKey() })}
+      <div class="plat-cap">${isRunning() ? (n ? `${n} of ${esc(max)} spots taken` : `Nobody on yet, ${esc(max)} spots free`) : `Room for ${esc(max)}`}</div></div>
+  </section>
+  <div class="grid dash">
     ${crashCard()}
 
     <div class="card span-12">
-      <div class="card-h"><h3>Connect</h3><div class="right"><span class="sub">port ${esc(port)}</span></div></div>
+      <div class="card-h"><h3>Ways to join</h3><div class="right"><span class="sub">Port ${esc(port)}</span></div></div>
       <div class="connect-grid three">
         <div>
-          <div class="addr"><span class="lbl">LAN</span><span class="val grow">${lan ? esc(lanAddr) : 'No network'}</span>
+          <div class="addr"><span class="lbl">Wi-Fi</span><span class="val grow">${lan ? esc(lanAddr) : 'No network'}</span>
             ${lanList.length > 1 ? `<button class="btn sm icon ghost" id="lanNext" title="Wrong address? Switch to this PC's other network (${esc(lanList.filter((x) => x !== lan).map((x) => `${x.address} · ${x.name}`).join(', '))})">${icon('restart')}</button>` : ''}
             ${lan ? `<button class="btn sm icon ghost" data-copy="${esc(lanAddr)}" title="Copy">${icon('copy')}</button>` : ''}</div>
           ${lan && lanList.length > 1 ? `<div class="hint" style="margin:6px 0 10px 2px">${esc(lan.name)}${lan.defaultRoute ? '' : ''} · not right? Press ↻ to try the next network, or run <span class="mono">ipconfig</span>.</div>` : ''}
           <div class="addr"><span class="lbl">Public</span><span class="val grow" id="pubIp">${pubIp ? esc(pubAddr) : '<a id="showPub">Show public address</a>'}</span>
             ${pubIp ? `<button class="btn sm icon ghost" data-copy="${esc(pubAddr)}" title="Copy">${icon('copy')}</button>` : ''}</div>
-          ${S.playit?.enabled && S.playit.address ? `<div class="addr"><span class="lbl">playit</span><span class="val grow">${esc(S.playit.address)}</span>
+          ${S.playit?.enabled && S.playit.address ? `<div class="addr"><span class="lbl">playit.gg</span><span class="val grow">${esc(S.playit.address)}</span>
             <button class="btn sm icon ghost" data-copy="${esc(S.playit.address)}" title="Copy">${icon('copy')}</button></div>` : ''}
-          <p class="hint" style="margin:12px 0 0">People on your Wi-Fi use the LAN address. Friends anywhere else use ${S.playit?.enabled && S.playit.address ? 'the playit address (or the public one once the port is open)' : 'the public one, which only works once the port is open'}.</p>
+          <p class="hint" style="margin:12px 0 0">People on your Wi-Fi use the Wi-Fi address. Friends anywhere else use ${S.playit?.enabled && S.playit.address ? 'the playit address (or the public one once the port is open)' : 'the public one, which only works once the port is open'}.</p>
           <div class="fw" id="fwRow">${firewallRow()}</div>
         </div>
         <div class="pf">${portPanel(port)}</div>
@@ -476,7 +515,7 @@ function renderDashboard(view) {
     </div>
 
     <div class="card span-8">
-      <div class="card-h"><h3>Recent activity</h3><div class="right"><button class="btn sm ghost" id="openConsole">Open console ${icon('arrowRight')}</button></div></div>
+      <div class="card-h"><h3>Console</h3><div class="right"><button class="btn sm ghost" id="openConsole">Open console</button></div></div>
       <div class="mini-log" id="miniLog"></div>
     </div>
 
@@ -502,7 +541,6 @@ function renderDashboard(view) {
       </div>
     </div>
   </div>`;
-  wireControls($('.hero', view));
   $$('[data-copy]', view).forEach((b) => (b.onclick = () => copy(b.dataset.copy)));
   $$('[data-open]', view).forEach((b) => (b.onclick = () => attempt(() => call('shell:open', b.dataset.open))));
   const pub = $('#showPub');
@@ -675,8 +713,7 @@ function renderConsole(view) {
   view.innerHTML = `
   <div class="console-wrap">
     <div class="console-tools">
-      <div style="position:relative;width:260px"><input class="input" id="logFilter" placeholder="Filter log…" value="${esc(S.filter)}" style="padding-left:32px;height:32px"/>
-        <span style="position:absolute;left:10px;top:8px;width:16px;height:16px;color:var(--faint)">${icon('search')}</span></div>
+      <div class="search" style="width:280px">${icon('search')}<input class="input" id="logFilter" placeholder="Filter log" value="${esc(S.filter)}"/></div>
       <label class="row small muted" style="gap:8px;margin-left:8px;cursor:pointer"><span class="switch"><input type="checkbox" id="autoscroll" ${S.autoscroll ? 'checked' : ''}/><span></span></span>Auto-scroll</label>
       <div style="margin-left:auto" class="row">
         <button class="btn sm ghost" id="copyLog">${icon('copy')} Copy</button>
@@ -686,7 +723,7 @@ function renderConsole(view) {
     <div class="log" id="log"></div>
     <div class="console-input">
       <div class="prompt"><span>/</span><input class="input" id="cmd" placeholder="${isRunning() || S.status.state === 'starting' ? 'Type a command, e.g. say Hello, time set day, gamemode creative Steve' : 'Start the server to send commands'}" autocomplete="off" spellcheck="false"/></div>
-      <button class="btn primary" id="sendCmd" style="height:38px">${icon('send')} Send</button>
+      <button class="btn primary" id="sendCmd">${icon('send')} Send</button>
     </div>
   </div>`;
   logEl = $('#log');
@@ -761,7 +798,7 @@ async function renderPlayers(view) {
         <button class="btn" data-add="${kind}" data-action="${addAct}">${icon('plus')} Add</button></div>
       <div class="players">${items.length ? items.map((e) => `
         <div class="player">${head(e.name)}<span class="name">${esc(e.name)}</span>${e.reason ? `<span class="faint small" style="margin-left:6px">${esc(e.reason)}</span>` : ''}
-          <div class="acts"><button class="btn sm danger" data-pact="${removeAct}" data-name="${esc(e.name)}">${removeLabel}</button></div></div>`).join('')
+          <div class="acts"><button class="btn sm" data-pact="${removeAct}" data-name="${esc(e.name)}">${removeLabel}</button></div></div>`).join('')
         : '<div class="empty">Empty</div>'}</div>
     </div>`;
 
@@ -841,7 +878,7 @@ const PROP_TOGGLES = [
 
 async function renderSettings(view) {
   if (!installed()) return renderNeedsSetup(view);
-  view.innerHTML = `<div class="tabs">
+  view.innerHTML = `<div class="tabs settings-tabs">
       <button class="tab ${S.settingsTab === 'server' ? 'active' : ''}" data-tab="server">Server properties</button>
       <button class="tab ${S.settingsTab === 'launcher' ? 'active' : ''}" data-tab="launcher">Launcher</button>
       <button class="tab ${S.settingsTab === 'background' ? 'active' : ''}" data-tab="background">Background & restarts</button>
@@ -849,6 +886,8 @@ async function renderSettings(view) {
       <button class="tab ${S.settingsTab === 'remote' ? 'active' : ''}" data-tab="remote">Remote access</button>
     </div><div id="settingsBody"></div>`;
   $$('[data-tab]', view).forEach((b) => (b.onclick = () => { S.settingsTab = b.dataset.tab; renderSettings(view); }));
+  const bar = $('.settings-tabs', view); // phones scroll this bar sideways
+  bar.scrollLeft = $('.tab.active', bar).offsetLeft - bar.offsetLeft - 16;
   const body = $('#settingsBody');
   if (S.settingsTab === 'server') renderPropsTab(body);
   else if (S.settingsTab === 'background') renderBackgroundTab(body);
@@ -886,7 +925,7 @@ async function renderPropsTab(body) {
     <div class="section-title">Rules</div>
     <div class="toggles">${PROP_TOGGLES.map(toggle).join('')}</div>
     ${others.length ? `<div class="section-title">All other properties</div>
-      <div class="card" style="padding:8px"><table class="table props-table"><tbody>
+      <div class="card"><table class="table props-table"><tbody>
         ${others.map((k) => `<tr><td>${esc(k)}</td><td><input class="input" data-prop="${esc(k)}" value="${esc(v[k])}"/></td></tr>`).join('')}
       </tbody></table></div>` : ''}
     <div class="save-bar"><span class="muted small" id="saveState">No changes</span>
@@ -957,7 +996,7 @@ async function renderLauncherTab(body) {
 
     <div class="section-title">Server installation</div>
     <div class="card">
-      <div class="row">${typeTile(i.type)}<div class="grow"><div style="font-weight:620">${esc(serverTitle())}${i.loaderVersion ? ` <span class="muted" style="font-weight:400">· ${esc(i.loaderVersion)}</span>` : ''}</div>
+      <div class="row">${typeTile(i.type)}<div class="grow"><div style="font-weight:500">${esc(serverTitle())}${i.loaderVersion ? ` <span class="muted" style="font-weight:400">· ${esc(i.loaderVersion)}</span>` : ''}</div>
         <div class="mono small faint sel" style="margin-top:4px;word-break:break-all">${esc(c.serverDir)}</div></div></div>
       <div class="row" style="margin-top:14px;flex-wrap:wrap">
         <button class="btn" id="reinstall">${icon('download')} Change version or type</button>
@@ -1103,19 +1142,19 @@ async function renderBackups(view) {
   if (!data || S.page !== 'backups') return;
   const b = S.config.backups;
   view.innerHTML = `
-    <div class="card" style="margin-bottom:16px">
+    <div class="card" style="margin-bottom:32px">
       <div class="row" style="gap:18px;flex-wrap:wrap">
         <label class="row" style="gap:12px;cursor:pointer"><span class="switch"><input type="checkbox" id="bkAuto" ${b.auto ? 'checked' : ''}/><span></span></span>
-          <div><div style="font-weight:600">Automatic backups</div><div class="hint">Only while the server is running</div></div></label>
+          <div><div style="font-weight:500">Automatic backups</div><div class="hint">Only while the server is running</div></div></label>
         <div class="field" style="width:150px"><label>Every</label><select class="input" id="bkEvery">${[1, 2, 3, 6, 12, 24].map((h) => `<option value="${h}" ${b.intervalHours === h ? 'selected' : ''}>${h} hour${h > 1 ? 's' : ''}</option>`).join('')}</select></div>
         <div class="field" style="width:150px"><label>Keep newest</label><input class="input" type="number" id="bkKeep" min="1" max="200" value="${b.keep}"/></div>
         <div class="field grow"><label>Backup folder</label><div class="row"><input class="input mono" id="bkDirIn" ${REMOTE ? 'spellcheck="false"' : 'readonly'} value="${esc(data.dir)}"/><button class="btn" id="bkDir">${REMOTE ? 'Save' : 'Change'}</button></div></div>
       </div>
       <div class="hint" style="margin-top:10px">Backups zip your world (overworld, Nether and End). They're safe to take while people are playing. The server pauses saving for a moment.</div>
     </div>
-    <div class="card" style="padding:8px 8px 4px">
+    <div class="card">
       ${data.items.length ? `<table class="table"><thead><tr><th>Backup</th><th>Type</th><th>Size</th><th></th></tr></thead><tbody>
-        ${data.items.map((x) => `<tr><td><div style="font-weight:560">${fmtDate(x.mtime)}</div><div class="mono small faint">${esc(x.name)}</div></td>
+        ${data.items.map((x) => `<tr><td><div style="font-weight:500">${fmtDate(x.mtime)}</div><div class="mono small faint">${esc(x.name)}</div></td>
           <td><span class="tag ${x.kind}">${x.kind === 'pre-restore' ? 'Before restore' : x.kind === 'pre-reset' ? 'Before reset' : x.kind === 'pre-upgrade' ? 'Before upgrade' : x.kind === 'auto' ? 'Automatic' : 'Manual'}</span></td>
           <td class="muted">${fmtBytes(x.size)}</td>
           <td class="actions"><button class="btn sm" data-restore="${esc(x.name)}">${icon('undo')} Restore</button>
@@ -1185,10 +1224,10 @@ function renderWizard() {
   const el = $('#wizard');
   el.innerHTML = `
     <div class="wiz-top drag">
-      <img src="logo.svg" style="width:26px;height:26px" alt=""/><b>${W.mode === 'new' ? (W.cancellable ? 'Change server' : 'New server') : 'Use an existing server'}</b>
-      <div class="steps">${steps.map((s, i) => `<div class="step-pill ${i + 1 === W.step ? 'on' : i + 1 < W.step ? 'done' : ''}"><b>${i + 1 < W.step ? '✓' : i + 1}</b>${s}</div>`).join('')}</div>
+      <img src="logo.svg" class="brand-logo" alt=""/><b>${W.mode === 'new' ? (W.cancellable ? 'Change server' : 'New server') : 'Use an existing server'}</b>
       ${W.cancellable && !W.installing ? '<button class="btn ghost sm" id="wizCancel" style="margin-left:auto">Cancel</button>' : ''}
     </div>
+    <div class="wiz-side"><div class="steps">${steps.map((s, i) => `<div class="step-pill ${i + 1 === W.step ? 'on' : i + 1 < W.step ? 'done' : ''}"><b>${i + 1 < W.step ? icon('check') : i + 1}</b>${s}</div>`).join('')}</div></div>
     <div class="wiz-body"><div class="wiz-inner" id="wizInner"></div></div>`;
   if ($('#wizCancel')) $('#wizCancel').onclick = closeWizard;
   const inner = $('#wizInner');
@@ -1271,7 +1310,7 @@ function wizVersion(inner) {
   const needsLoader = ['fabric', 'forge', 'neoforge'].includes(W.type);
   const loaderName = W.type === 'fabric' ? 'Fabric loader' : W.type === 'forge' ? 'Forge version' : 'NeoForge version';
   inner.innerHTML = `
-    <h2 class="wiz-h">${typeTile(W.type, '', 'display:inline-grid;width:36px;height:36px;vertical-align:-8px;margin-right:10px;border-radius:10px')}${t.name}: pick a version</h2>
+    <h2 class="wiz-h">${typeTile(W.type, '', 'display:inline-grid;width:38px;height:38px;vertical-align:-7px;margin-right:12px')}${t.name}: pick a version</h2>
     <p class="wiz-p">Choose the same Minecraft version your friends play on${needsLoader ? ' and that your mods are made for' : W.type === 'paper' ? ' and that your plugins support' : ''}.</p>
     ${W.versionsErr ? `<div class="banner err">${icon('alert')}<div>Couldn't load versions: ${esc(W.versionsErr)}<br/><a id="retryV">Try again</a></div></div>` : ''}
     <div class="card">
@@ -1336,7 +1375,7 @@ function wizSetup(inner) {
     <div class="section-title">Server folder</div>
     <div class="row"><input class="input mono" id="dirIn" value="${esc(W.dir)}" spellcheck="false"/><button class="btn pc-only" id="dirBrowse">${icon('folder')} Browse</button></div>
     <div class="hint" style="margin-top:6px" id="dirNote">${W.cancellable && W.dir === S.config.serverDir ? 'Installing into your current server folder. Your world and settings are kept.' : 'A new empty folder is best. An existing world in it is kept.'}</div>` : ''}
-    <div class="section-title">Java ${req ? `<span style="text-transform:none;letter-spacing:0;font-weight:500;color:var(--muted)">· needs Java ${req}${req >= 16 ? ' or newer' : ''}</span>` : ''}</div>
+    <div class="section-title">Java ${req ? `<span class="muted" style="font-weight:400;font-size:13.5px">needs Java ${req}${req >= 16 ? ' or newer' : ''}</span>` : ''}</div>
     ${W.runtimes === undefined || W.runtimes === null ? `<div class="card"><span class="spinner"></span> <span class="muted">Looking for Java on this PC…</span></div>` : `
       <div class="java-list">${rts.map((r) => `
         <div class="java-opt ${r.path === W.javaPath ? 'sel' : ''}" data-java="${esc(r.path)}"><div class="radio"></div>
@@ -1659,8 +1698,8 @@ function chartSVG(samples, key, { max, color, unit = '', fmt = (v) => v, maxLine
     const area = `${line} L${x(seg[seg.length - 1].t).toFixed(1)},${H - pad.b} L${x(seg[0].t).toFixed(1)},${H - pad.b} Z`;
     return `<path d="${area}" fill="${color}" opacity="0.12"/><path d="${line}" fill="none" stroke="${color}" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>`;
   }).join('');
-  const grid = [0.25, 0.5, 0.75].map((f) => `<line x1="0" x2="${W}" y1="${y(max * f)}" y2="${y(max * f)}" stroke="#252b37" stroke-width="1" vector-effect="non-scaling-stroke"/>`).join('');
-  const ml = maxLine !== null ? `<line x1="0" x2="${W}" y1="${y(maxLine)}" y2="${y(maxLine)}" stroke="#f87171" stroke-dasharray="4 4" stroke-width="1" vector-effect="non-scaling-stroke" opacity=".6"/>` : '';
+  const grid = [0.25, 0.5, 0.75].map((f) => `<line x1="0" x2="${W}" y1="${y(max * f)}" y2="${y(max * f)}" stroke="#2b2b2b" stroke-width="1" vector-effect="non-scaling-stroke"/>`).join('');
+  const ml = maxLine !== null ? `<line x1="0" x2="${W}" y1="${y(maxLine)}" y2="${y(maxLine)}" stroke="#f4877b" stroke-dasharray="4 4" stroke-width="1" vector-effect="non-scaling-stroke" opacity=".6"/>` : '';
   const last = [...pts].reverse().find((p) => p[key] !== null && p[key] !== undefined);
   return `<div class="chart-wrap"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" class="chart">${grid}${ml}${paths}</svg>
     <div class="chart-axis"><span>${rangeMin} min ago</span><span>now</span></div>
@@ -1687,7 +1726,7 @@ function renderPerformance(view) {
   if (!installed()) return renderNeedsSetup(view);
   $('#pageActions').innerHTML = `<div class="tabs" style="margin:0">${[15, 60].map((m) => `<button class="tab ${S.perfRange === m ? 'active' : ''}" data-range="${m}">${m === 60 ? '1 hour' : '15 min'}</button>`).join('')}</div>`;
   $$('[data-range]').forEach((b) => (b.onclick = () => { S.perfRange = +b.dataset.range; renderPage(); }));
-  view.innerHTML = `<div id="perfTiles">${perfTiles()}</div><div class="grid dash" id="perfCharts" style="margin-top:16px"></div>
+  view.innerHTML = `<div id="perfTiles">${perfTiles()}</div><div class="grid dash" id="perfCharts"></div>
     <p class="hint" style="margin-top:14px">TPS is how many times per second the server updates the world. 20 is perfect; below 15 players notice lag. If memory sits near the limit, raise it in Settings → Launcher.</p>`;
   drawPerfCharts();
   call('perf:get').then((p) => { S.perf = p; if (S.page === 'performance') { $('#perfTiles').innerHTML = perfTiles(); drawPerfCharts(); } }).catch(() => {});
@@ -1700,10 +1739,10 @@ function drawPerfCharts() {
   const r = S.perfRange;
   const maxP = Math.max(5, S.status.maxPlayers || 0, ...s.map((x) => x.players || 0));
   const card = (title, svg) => `<div class="card span-6"><div class="card-h"><h3>${title}</h3></div>${svg}</div>`;
-  el.innerHTML = card('CPU', chartSVG(s, 'cpu', { max: 100, color: '#60a5fa', unit: '%', rangeMin: r }))
-    + card('Memory', chartSVG(s, 'memMB', { max: Math.round(S.config.ramMaxMB * 1.1), color: '#a78bfa', fmt: (v) => fmtMB(Math.round(v)), maxLine: S.config.ramMaxMB, rangeMin: r }))
-    + card('TPS', chartSVG(s, 'tps', { max: 20, color: '#34d399', rangeMin: r }))
-    + card('Players', chartSVG(s, 'players', { max: maxP, color: '#fbbf24', rangeMin: r }));
+  el.innerHTML = card('CPU', chartSVG(s, 'cpu', { max: 100, color: '#f4f4f4', unit: '%', rangeMin: r }))
+    + card('Memory', chartSVG(s, 'memMB', { max: Math.round(S.config.ramMaxMB * 1.1), color: '#f4f4f4', fmt: (v) => fmtMB(Math.round(v)), maxLine: S.config.ramMaxMB, rangeMin: r }))
+    + card('TPS', chartSVG(s, 'tps', { max: 20, color: '#f4f4f4', rangeMin: r }))
+    + card('Players', chartSVG(s, 'players', { max: maxP, color: '#f4f4f4', rangeMin: r }));
 }
 
 // ---------------------------------------------------------------- mods
@@ -1724,8 +1763,8 @@ function renderMods(view) {
   view.innerHTML = `
     ${!supported ? `<div class="banner info">${icon('info')}<div>Vanilla servers can't load mods or plugins. Pick a <b>modpack</b> below to switch over automatically, or <a id="toFabric">switch to Fabric</a> (your world is kept) and add mods one by one.</div></div>` : ''}
     ${S.modsChanged && !isStopped() ? `<div class="banner warn">${icon('alert')}<div class="grow">Restart the server to load your ${word} changes.</div><button class="btn sm" id="modRestart">${icon('restart')} Restart now</button></div>` : ''}
-    <div class="row" style="margin-bottom:16px">
-      <div class="tabs" style="margin:0">
+    <div class="tab-line">
+      <div class="tabs">
         ${supported ? `<button class="tab ${S.modsTab === 'installed' ? 'active' : ''}" data-mtab="installed">Installed${S.mods ? ` (${S.mods.items.length})` : ''}</button>
         <button class="tab ${S.modsTab === 'browse' ? 'active' : ''}" data-mtab="browse">Browse ${word}s</button>` : ''}
         <button class="tab ${S.modsTab === 'packs' ? 'active' : ''}" data-mtab="packs">Modpacks</button>
@@ -1766,8 +1805,8 @@ async function renderInstalledMods(body, word) {
   const ups = S.modUpdates || [];
   const upFor = (file) => ups.find((u) => u.file === file);
   body.innerHTML = `
-    <div class="card" style="padding:8px">
-      <div class="row" style="padding:8px 10px 12px">
+    <div class="card">
+      <div class="row" style="padding-bottom:12px">
         <div class="grow small muted">${data.items.length ? `${data.items.length} ${word}${data.items.length === 1 ? '' : 's'} in <span class="mono">${esc(data.folder)}/</span>` : ''}${data.offline ? ` <span style="color:var(--warn)">· Couldn't reach Modrinth, so names may be missing</span>` : ''}</div>
         ${ups.length ? `<button class="btn sm primary" id="modUpdAll">${icon('update')} Update all (${ups.length})</button>` : `<button class="btn sm" id="modCheck">${icon('update')} Check for updates</button>`}
       </div>
@@ -1815,7 +1854,7 @@ async function renderModBrowse(body, word, kind) {
   const cfCard = kind !== 'modpack' ? '' : `
     <div class="card cf-card">
       <div class="cf-logo">CF</div>
-      <div class="grow"><div style="font-weight:620">Got a pack from CurseForge or ATM?</div>
+      <div class="grow"><div style="font-weight:500">Got a pack from CurseForge or ATM?</div>
         <div class="hint" style="margin-top:3px">On the pack's CurseForge page open <b>Files</b>, click the version you want, and download the <b>Server Pack</b> (under Additional Files). Then import that .zip here. Spawnpoint sets up the right loader and version.</div></div>
       <div class="row" style="flex-shrink:0"><button class="btn sm ghost" data-ext="https://www.curseforge.com/minecraft/search?class=modpacks">${icon('external')} CurseForge</button>
         <button class="btn sm primary" id="cfImport">${icon('download')} Import server pack</button></div>
@@ -1827,8 +1866,7 @@ async function renderModBrowse(body, word, kind) {
   const isFtb = kind === 'modpack' && S.packSource === 'ftb';
   body.innerHTML = cfCard + `
     <div class="row" style="margin-bottom:14px">
-      <div style="position:relative" class="grow"><input class="input" id="modQ" placeholder="Search ${isFtb ? 'FTB packs' : kind === 'modpack' ? 'server modpacks' : `${word}s`}…" value="${esc(q.query)}" style="padding-left:34px"/>
-        <span style="position:absolute;left:11px;top:10px;width:16px;height:16px;color:var(--faint)">${icon('search')}</span></div>
+      <div class="search grow">${icon('search')}<input class="input" id="modQ" placeholder="Search ${isFtb ? 'FTB packs' : kind === 'modpack' ? 'server modpacks' : `${word}s`}…" value="${esc(q.query)}"/></div>
       <select class="input" id="modSort" style="width:190px${isFtb ? ';display:none' : ''}">${[['relevance', 'Most relevant'], ['downloads', 'Most downloaded'], ['updated', 'Recently updated'], ['newest', 'Newest']].map(([v, l]) => `<option value="${v}" ${q.index === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
     </div>
     <div id="modResults"><div class="empty"><span class="spinner"></span></div></div>`;
@@ -1989,12 +2027,12 @@ async function renderBackgroundTab(body) {
       ${tog('bgLogin', bg.startWithWindows, 'Start with Windows', 'Opens quietly in the tray when you sign in')}
       ${tog('bgAuto', bg.autoStartServer, 'Start the server automatically', 'Starts your Minecraft server whenever Spawnpoint opens')}
     </div>
-    ${bg.startWithWindows && bg.autoStartServer ? `<div class="hint" style="margin-top:10px">${icon('check', 'style="width:13px;height:13px;vertical-align:-2px;color:var(--accent)"')} The server will come back on its own after the PC restarts.</div>` : ''}
+    ${bg.startWithWindows && bg.autoStartServer ? `<div class="hint" style="margin-top:10px">${icon('check', 'style="width:13px;height:13px;vertical-align:-2px;color:var(--ok)"')} The server will come back on its own after the PC restarts.</div>` : ''}
 
     <div class="section-title">Daily restart</div>
     <div class="card">
       <label class="row" style="gap:12px;cursor:pointer"><span class="switch"><input type="checkbox" id="scOn" ${sc.enabled ? 'checked' : ''}/><span></span></span>
-        <div class="grow"><div style="font-weight:600">Restart the server every day</div><div class="hint">Keeps long-running servers smooth. Players get warnings in chat 10, 5, 2 and 1 minutes before, then a countdown.</div></div></label>
+        <div class="grow"><div style="font-weight:500">Restart the server every day</div><div class="hint">Keeps long-running servers smooth. Players get warnings in chat 10, 5, 2 and 1 minutes before, then a countdown.</div></div></label>
       <div class="row" style="margin-top:16px;gap:18px;flex-wrap:wrap">
         <div class="field" style="width:160px"><label>At</label><input class="input" type="time" id="scTime" value="${esc(sc.time)}"/></div>
         <label class="row small" style="gap:10px;cursor:pointer;margin-top:18px"><span class="switch"><input type="checkbox" id="scBackup" ${sc.backup ? 'checked' : ''}/><span></span></span>Make a backup while it's down</label>
@@ -2069,7 +2107,7 @@ function wireCrash(root) {
         break;
       }
       case 'ram': case 'launcher': case 'version': S.settingsTab = 'launcher'; go('settings'); break;
-      case 'props': S.settingsTab = 'props'; go('settings'); break;
+      case 'props': S.settingsTab = 'server'; go('settings'); break;
       case 'backups': go('backups'); break;
       case 'mods': S.modsTab = 'installed'; go('mods'); break;
       default: go('console');
@@ -2290,7 +2328,7 @@ async function renderPlayerStats(view, useCached = false) {
     </div></td></tr>`;
   };
   view.innerHTML = `
-    <div class="tiles" style="margin-bottom:16px">
+    <div class="tiles">
       ${tile('Players', d.totals.players, 'have joined')}
       ${tile('Total playtime', esc(fmtHours(d.totals.playMs)), 'everyone together')}
       ${tile('This week', esc(fmtHours(d.totals.weekMs)), busiest?.weekMs ? `most: ${esc(busiest.name)}` : 'nobody yet')}
@@ -2301,10 +2339,10 @@ async function renderPlayerStats(view, useCached = false) {
         <div class="card-h"><h3>Activity</h3><span class="sub">hours played per day, last 2 weeks</span></div>
         ${dayBars(d.totals.days)}
       </div>
-      <div class="card span-12" style="padding:8px 8px 4px">
+      <div class="card span-12">
         ${list.length ? `<table class="table st-table"><thead><tr>${STAT_COLS.map(([k, label]) => `<th data-sort="${k}" class="${sort.key === k ? 'sorted' : ''}">${label}${sort.key === k ? (sort.dir < 0 ? ' ↓' : ' ↑') : ''}</th>`).join('')}</tr></thead>
           <tbody>${list.map((p) => `<tr class="st-row ${S.statsOpen === p.name ? 'open' : ''}" data-p="${esc(p.name)}">
-            <td><div class="row" style="gap:10px">${head(p.name)}<b style="font-weight:600">${esc(p.name)}</b>${p.online ? '<span class="dot running" style="width:7px;height:7px"></span>' : ''}</div></td>
+            <td><div class="row" style="gap:10px">${head(p.name)}<b style="font-weight:500">${esc(p.name)}</b>${p.online ? '<span class="dot running" style="width:7px;height:7px"></span>' : ''}</div></td>
             ${STAT_COLS.slice(1).map(([k]) => `<td>${cell(p, k)}</td>`).join('')}</tr>${S.statsOpen === p.name ? detail(p) : ''}`).join('')}</tbody></table>`
           : `<div class="empty" style="padding:40px">No stats yet. They show up once players have joined (Minecraft saves them every few minutes and when someone leaves).</div>`}
       </div>
@@ -2335,7 +2373,7 @@ function sleepCard(x) {
   const s = S.sleep || { enabled: false, minutes: 15 };
   const players = S.status.players?.length || 0;
   let line = '';
-  if (isAsleep()) line = `<div class="pf-status" style="margin-top:14px;color:#c4b5fd"><span class="dot asleep"></span><span>Asleep. It wakes up when someone tries to join.</span><button class="btn sm primary" data-act="start" style="margin-left:auto">${icon('play')} Wake up now</button></div>`;
+  if (isAsleep()) line = `<div class="pf-status" style="margin-top:14px;color:var(--sleep)"><span class="dot asleep"></span><span>Asleep. It wakes up when someone tries to join.</span><button class="btn sm primary" data-act="start" style="margin-left:auto">${icon('play')} Wake up now</button></div>`;
   else if (s.enabled && isRunning() && !players && s.emptySince) {
     const left = Math.max(0, s.minutes * 60000 - (Date.now() - s.emptySince));
     line = `<div class="pf-status" style="margin-top:14px"><span class="dot"></span><span>Nobody's on. Going to sleep in about ${esc(fmtDuration(left) || 'a moment')}.</span><button class="btn sm" id="slNow" style="margin-left:auto">Sleep now</button></div>`;
@@ -2405,7 +2443,7 @@ function voiceCard(x) {
       <div class="kv" style="margin-bottom:12px"><div>Voice port</div><div><span class="mono">${v.sameAsGame ? 'same as the game' : `${esc(v.port)} (UDP)`}</span>${v.configured ? '' : ' <span class="faint">· set up when the server first starts</span>'}</div>
         <div>Friends at home</div><div>Works on your Wi-Fi straight away</div>
         <div>Friends anywhere</div><div>${v.playit ? `Through playit.gg: <span class="mono sel">${esc(v.playit)}</span>`
-          : fwd === 'ok' ? `<span style="color:var(--accent)">Port ${esc(v.port)} is open on your router</span>`
+          : fwd === 'ok' ? `<span style="color:var(--ok)">Port ${esc(v.port)} is open on your router</span>`
           : fwd === 'failed' ? `<span style="color:var(--danger)">Your router wouldn't open port ${esc(v.port)} (UDP)</span>`
           : fwd === 'pending' ? 'Opens on your router while the server runs'
           : 'Turn on <b>Open port automatically</b> on the dashboard, or forward UDP port ' + esc(v.port) + ' yourself'}</div></div>
@@ -2491,7 +2529,7 @@ function bridgeSettings(bot) {
   const portal = bot.appId ? `https://discord.com/developers/applications/${bot.appId}/bot` : 'https://discord.com/developers/applications';
   return `<div class="card">
     <label class="row" style="gap:12px;cursor:pointer"><span class="switch"><input type="checkbox" id="brOn" ${b.enabled ? 'checked' : ''}/><span></span></span>
-      <div class="grow"><div style="font-weight:600">Link Minecraft chat with a Discord channel</div>
+      <div class="grow"><div style="font-weight:500">Link Minecraft chat with a Discord channel</div>
         <div class="hint">Chat, joins, deaths and advancements go to the channel. What people write in the channel shows up in game as <span class="mono">[Discord] name: message</span>.</div></div></label>
     <div class="row" style="margin-top:14px;gap:10px"><div class="field" style="margin:0;width:340px"><label>Channel</label>
       <select class="input" id="brChan"><option value="">Loading channels…</option></select></div></div>
@@ -2751,7 +2789,7 @@ function raDevices(r) {
   if (!r.sessions.length) return `<div class="empty">No devices signed in yet.</div>`;
   return `<table class="table"><thead><tr><th>Device</th><th>Last used</th><th></th></tr></thead><tbody>
     ${r.sessions.map((d) => `<tr>
-      <td><b style="font-weight:600">${esc(d.device)}</b>${d.current ? ' <span class="ra-tag lan">This browser</span>' : d.connected ? ' <span class="ra-tag lan">Connected now</span>' : ''}
+      <td><b style="font-weight:500">${esc(d.device)}</b>${d.current ? ' <span class="ra-tag lan">This browser</span>' : d.connected ? ' <span class="ra-tag lan">Connected now</span>' : ''}
         <div class="small faint" style="margin-top:2px">${esc(d.ip || '')} · signed in ${esc(fmtDate(d.createdAt))}</div></td>
       <td class="muted small">${d.connected ? 'Now' : esc(timeAgo(d.lastSeenAt))}</td>
       <td class="actions">${REMOTE ? (d.current ? '<button class="btn sm" id="raOutMe">Sign out</button>' : '') : `<button class="btn sm ghost" data-raout="${esc(d.id)}">Sign out</button>`}</td>
@@ -2808,7 +2846,7 @@ async function renderRemoteTab(body) {
     body.innerHTML = `
       <div class="banner ok">${icon('check')}<div>You're controlling <b>${esc(r.pcName)}</b> from this browser. To turn remote access off, change the password or the port, use Spawnpoint on the PC.</div></div>
       <div class="section-title">Signed-in devices</div>
-      <div class="card" style="padding:8px 8px 4px">${raDevices(r)}</div>
+      <div class="card">${raDevices(r)}</div>
       <div class="section-title">Tips</div>
       <div class="card"><ol class="ra-steps">
         <li>In Safari on a Mac, choose <b>File → Add to Dock</b> to open Spawnpoint like an app.</li>
@@ -2831,7 +2869,7 @@ async function renderRemoteTab(body) {
     <div class="section-title">Control this PC from your Mac</div>
     <div class="card">
       <label class="row" style="gap:12px;cursor:${r.hasPassword ? 'pointer' : 'default'}"><span class="switch"><input type="checkbox" id="raOn" ${on ? 'checked' : ''} ${r.hasPassword ? '' : 'disabled'}/><span></span></span>
-        <div class="grow"><div style="font-weight:600">Remote access</div><div class="hint">Open Spawnpoint in a web browser on your MacBook (or any computer, tablet or phone) and do everything you can here: start and stop, console, players, mods, settings and backups, without touching this PC.</div></div></label>
+        <div class="grow"><div style="font-weight:500">Remote access</div><div class="hint">Open Spawnpoint in a web browser on your MacBook (or any computer, tablet or phone) and do everything you can here: start and stop, console, players, mods, settings and backups, without touching this PC.</div></div></label>
       ${state}
     </div>
 
@@ -2861,8 +2899,8 @@ async function renderRemoteTab(body) {
     </div>
 
     <div class="section-title">Signed-in devices</div>
-    <div class="card" style="padding:8px 8px 4px">${raDevices(r)}
-      ${r.sessions.length > 1 ? `<div class="row" style="padding:8px 4px 6px"><button class="btn sm danger" id="raOutAll">Sign out everywhere</button></div>` : ''}</div>
+    <div class="card">${raDevices(r)}
+      ${r.sessions.length > 1 ? `<div class="row" style="padding-top:12px"><button class="btn sm danger" id="raOutAll">Sign out everywhere</button></div>` : ''}</div>
 
     <div class="section-title">Port</div>
     <div class="card">
@@ -2922,8 +2960,8 @@ function renderDiscordTab(body) {
   body.innerHTML = `
     <div class="section-title">Announcements</div>
     <div class="card">
-      <div class="row" style="align-items:flex-start;gap:14px"><span class="pl-logo" style="color:#8b9cf7">${icon('discord')}</span>
-        <div class="grow"><div style="font-weight:600">Post server updates to a Discord channel</div>
+      <div class="row" style="align-items:flex-start;gap:14px"><span class="pl-logo">${icon('discord')}</span>
+        <div class="grow"><div style="font-weight:500">Post server updates to a Discord channel</div>
           <div class="hint">In Discord: <b>channel settings → Integrations → Webhooks → New Webhook → Copy Webhook URL</b>, then paste it here.</div></div></div>
       <div class="row" style="margin-top:14px"><input class="input mono" id="dcHook" placeholder="https://discord.com/api/webhooks/…" value="${esc(d.webhookUrl)}" spellcheck="false"/>
         <button class="btn" id="dcTest">Test</button><button class="btn primary" id="dcSave">Save</button></div>
@@ -2932,7 +2970,7 @@ function renderDiscordTab(body) {
 
     <div class="section-title">Bot commands</div>
     <div class="card">
-      <div class="row" style="gap:12px"><div class="grow"><div style="font-weight:600">Let friends control the server from Discord</div>
+      <div class="row" style="gap:12px"><div class="grow"><div style="font-weight:500">Let friends control the server from Discord</div>
         <div class="hint">Adds <span class="mono">/status</span>, <span class="mono">/players</span> and <span class="mono">/start</span> for everyone, plus <span class="mono">/stop</span>, <span class="mono">/restart</span> and <span class="mono">/whitelist</span> for people with Manage Server. Works while Spawnpoint is open (it can sit in the tray).</div></div>
         <span class="chip ${bot.state === 'online' ? 'running' : bot.state === 'error' ? 'crashed' : bot.state === 'connecting' ? 'starting' : ''}">${botState}</span></div>
       ${bot.state === 'online' ? `
@@ -2992,7 +3030,7 @@ function updateLine() {
     case 'dev': return 'Running from source code, so updates are off.';
     case 'checking': return '<span class="spinner"></span> Checking for updates…';
     case 'downloading': return `<span class="spinner"></span> Downloading version ${esc(u.newVersion || '')}${u.percent ? ` · ${u.percent}%` : ''}…`;
-    case 'ready': return `<span style="color:var(--accent)">Version ${esc(u.newVersion)} is ready to install.</span>`;
+    case 'ready': return `<span style="color:var(--ok)">Version ${esc(u.newVersion)} is ready to install.</span>`;
     case 'latest': return `You're on the latest version.${u.checkedAt ? ` <span class="faint">Checked ${timeAgo(u.checkedAt)}.</span>` : ''}`;
     case 'error': return `<span style="color:var(--warn)">${esc(u.error)}</span>`;
     default: return 'Checks for updates automatically.';
@@ -3002,7 +3040,7 @@ function updateLine() {
 function updateCard() {
   const u = S.update || {};
   return `<div class="row"><img src="logo.svg" style="width:42px;height:42px" alt=""/>
-    <div class="grow"><div style="font-weight:620">Spawnpoint ${esc(u.version || S.info.version)}</div><div class="small muted" style="margin-top:4px" id="updLine">${updateLine()}</div></div>
+    <div class="grow"><div style="font-weight:500">Spawnpoint ${esc(u.version || S.info.version)}</div><div class="small muted" style="margin-top:4px" id="updLine">${updateLine()}</div></div>
     ${u.state === 'ready' ? `<button class="btn primary" data-upd="install">${icon('restart')} Restart and update</button>`
       : u.state === 'dev' ? '' : `<button class="btn" data-upd="check" ${u.state === 'checking' || u.state === 'downloading' ? 'disabled' : ''}>${icon('download')} Check for updates</button>`}
   </div>
@@ -3149,5 +3187,5 @@ async function boot() {
 }
 
 boot().catch((e) => {
-  document.body.innerHTML = `<pre style="padding:30px;color:#f87171">Spawnpoint failed to start:\n${esc(e.stack || e.message)}</pre>`;
+  document.body.innerHTML = `<pre style="padding:30px;color:#f4877b">Spawnpoint failed to start:\n${esc(e.stack || e.message)}</pre>`;
 });

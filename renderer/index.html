@@ -9,32 +9,31 @@
 </head>
 <body>
   <div class="app">
+    <header class="topbar drag">
+      <div class="brand"><img src="logo.svg" alt="" class="brand-logo" /><span>Spawnpoint</span></div>
+      <div id="serverCard" class="server-card"></div>
+    </header>
     <aside class="sidebar">
-      <div class="brand drag">
-        <img src="logo.svg" alt="" class="brand-logo" />
-        <span>Spawnpoint</span>
-      </div>
-      <nav id="nav"></nav>
+      <nav id="nav" aria-label="Pages"></nav>
       <div class="side-bottom">
         <div id="updateBox" class="update-box hidden"></div>
         <div id="taskbox" class="taskbox hidden">
           <div class="taskbox-text" id="taskText">Working…</div>
           <div class="bar"><div id="taskBar"></div></div>
         </div>
-        <div id="serverCard" class="server-card"></div>
       </div>
     </aside>
-    <section class="main">
-      <header class="topbar drag">
+    <main class="main">
+      <div class="pagehead" id="pageHead">
         <h1 id="pageTitle">Dashboard</h1>
-        <div id="pageActions" class="no-drag page-actions"></div>
-      </header>
+        <div id="pageActions" class="page-actions"></div>
+      </div>
       <div id="view" class="view"></div>
-    </section>
+    </main>
   </div>
   <div id="wizard" class="wizard hidden"></div>
   <div id="modalRoot"></div>
-  <div id="toasts" class="toasts"></div>
+  <div id="toasts" class="toasts" role="status"></div>
   <script src="app.js"></script>
 </body>
 </html>

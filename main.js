@@ -104,11 +104,11 @@ function createWindow() {
     height: 800,
     minWidth: 980,
     minHeight: 640,
-    backgroundColor: '#0d0f13',
+    backgroundColor: '#141414',
     title: 'Spawnpoint',
     icon: path.join(__dirname, 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
     titleBarStyle: 'hidden',
-    titleBarOverlay: { color: '#0d0f13', symbolColor: '#c3c9d6', height: 38 },
+    titleBarOverlay: { color: '#141414', symbolColor: '#d4d4d4', height: 38 },
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
